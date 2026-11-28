@@ -50,7 +50,7 @@ def _sha256(path: Path) -> str:
     return dc.file_sha256(path)
 
 
-def build_queue(annotations_dir: Path) -> dict[str, Any]:
+def build_queue(annotations_dir: Path, candidates_dir: Path | None = None) -> dict[str, Any]:
     """One review record per spotted contact, across every analysis found."""
     annotations_dir = Path(annotations_dir)
     files = sorted(annotations_dir.glob("*_annotations.json"))
@@ -93,12 +93,16 @@ def build_queue(annotations_dir: Path) -> dict[str, Any]:
         # likely sequence, and a reviewer is better served by rejecting a
         # spare card than by hunting for a contact nobody offered. Without
         # one, fall back to the decoder's own events in the stats file.
-        candidates_path = path.with_name(f"{stem}_candidates.json")
+        candidates_path = (Path(candidates_dir) / f"{stem}_candidates.json" if candidates_dir
+                           else path.with_name(f"{stem}_candidates.json"))
         stats_path = path.with_name(f"{stem}_stats.json")
         if candidates_path.exists():
             payload_candidates = json.loads(
                 candidates_path.read_text(encoding="utf-8")
             )
+            fingerprint = payload_candidates.get("annotations_sha256")
+            if (candidates_dir and not fingerprint) or (fingerprint and fingerprint != videos[stem]["annotations_sha256"]):
+                raise ValueError("Contact candidates belong to different annotations")
             videos[stem]["candidates"] = str(candidates_path.resolve())
             videos[stem]["candidates_sha256"] = _sha256(candidates_path)
             videos[stem]["candidate_stats"] = payload_candidates.get("stats")
@@ -174,9 +178,9 @@ def build_queue(annotations_dir: Path) -> dict[str, Any]:
     }
 
 
-def create_app(annotations_dir: Path, output: Path) -> Flask:
+def create_app(annotations_dir: Path, output: Path, candidates_dir: Path | None = None) -> Flask:
     output = Path(output).resolve()
-    fresh = build_queue(Path(annotations_dir))
+    fresh = build_queue(Path(annotations_dir), candidates_dir)
     ball_by_video = fresh.pop("_ball")
     if output.exists():
         project = json.loads(output.read_text(encoding="utf-8"))
@@ -495,9 +499,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--port", type=int, default=5059)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--candidates-dir", type=Path,
+                        help="Separate derived candidate directory; source analyses stay untouched")
     args = parser.parse_args(argv)
 
-    app = create_app(args.annotations_dir, args.output)
+    app = create_app(args.annotations_dir, args.output, args.candidates_dir)
     print(f"[contact-review] review -> {args.output}")
     print(f"[contact-review] http://{args.host}:{args.port}")
     app.run(host=args.host, port=args.port, debug=False, threaded=True)

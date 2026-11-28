@@ -46,6 +46,7 @@ def build_candidates(
     probabilities: np.ndarray, frame_numbers: Sequence[int], threshold: float,
     nms_radius: int, constraints: dict[str, Any], transition_weight: float,
     match_tolerance: int = 2,
+    frozen_events: Sequence[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Peaks over the contact channels, marked where the decoder agrees."""
     peaks = cd.argmax_events(probabilities, threshold, nms_radius)
@@ -60,14 +61,20 @@ def build_candidates(
 
     log_probabilities = np.log(np.clip(probabilities, 1e-12, None))
     decode_status = "ok"
-    try:
-        labels = cd.constrained_viterbi(
-            log_probabilities, constraints, transition_weight=transition_weight,
-        )
-        decoded = cd.events_from_labels(labels, probabilities)
-    except cd.InfeasibleConstraints as error:
-        decode_status = f"infeasible: {error}"
-        decoded = []
+    if frozen_events is not None:
+        indices = {int(frame): index for index, frame in enumerate(frame_numbers)}
+        decoded = [{**event, "frame": indices[int(event["frame"])]}
+                   for event in frozen_events if int(event["frame"]) in indices]
+        decode_status = "frozen_source_result"
+    else:
+        try:
+            labels = cd.constrained_viterbi(
+                log_probabilities, constraints, transition_weight=transition_weight,
+            )
+            decoded = cd.events_from_labels(labels, probabilities)
+        except cd.InfeasibleConstraints as error:
+            decode_status = f"infeasible: {error}"
+            decoded = []
     decoded_frames = sorted(int(event["frame"]) for event in decoded)
     decoded_by_frame = {int(event["frame"]): event for event in decoded}
 

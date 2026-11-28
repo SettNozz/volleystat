@@ -1,0 +1,2 @@
+# Optional hardware video preparation. Install alongside the project CUDA PyTorch.
+PyNvVideoCodec==2.2.4

@@ -83,11 +83,10 @@ class GameAnalyzer(
         stats = analyzer.process_frames("data/frames/", output_dir="results/")
     """
 
-    # Four-class causal production fit over both full-video gold datasets.
+    # Four-class causal production adaptation; registry resolution is authoritative.
     # Loading stays fail-safe: if this local weight is absent, overlay disables.
     _DEFAULT_EVENT_CHECKPOINT: Optional[str] = (
-        "action_recognition/models/experiments_three_full_gold_multiscale_v2/"
-        "multiscale_final_three_videos_seed42/final_event_sequence.pt"
+        "models/new_hall_20261128_v1/event_sequence/final_event_sequence.pt"
     )
 
     def __init__(
@@ -210,7 +209,7 @@ class GameAnalyzer(
         self.match_segments = list(match_segments or [])
         self.team_identity_map = dict(team_identity_map or {})
         mode = str(ball_reconstruction_mode).replace("-", "_")
-        if mode not in {"off", "conservative", "contact_aware", "compare"}:
+        if mode not in {"off", "conservative", "contact_aware", "flight_aware", "compare"}:
             raise ValueError(f"unknown ball_reconstruction_mode: {mode}")
         self.ball_reconstruction_mode = mode
         self.reconstruction_affects_fsm = bool(reconstruction_affects_fsm)

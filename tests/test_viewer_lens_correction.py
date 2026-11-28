@@ -9,6 +9,7 @@ import pytest
 
 import viewer
 from src.video.lens_correction import LensCorrection, rectify_frame
+from src.video.lens_profiles import calibration_data
 
 
 @pytest.fixture
@@ -109,3 +110,64 @@ def test_corrected_source_is_shared_by_analysis_and_playback(scene, tmp_path):
             assert json.loads((tmp_path / queued[0] / "video_preprocessing.json").read_text()) == provenance
         finally:
             viewer.jobs.pop(queued[0], None)
+
+
+@pytest.mark.parametrize("preset", ["gopro_hero10_wide", "gopro_hero10_superview"])
+def test_camera_preset_preview_binds_the_calibration_revision(scene, preset):
+    source, frame, _, edit = scene
+    profile = LensCorrection(True, preset=preset, hypersmooth="on").to_dict()
+    # Use an actual supported aspect ratio for the camera preset.
+    frame = cv2.resize(frame, (160, 90))
+    with patch.object(viewer, "_calibration_frame", return_value=(frame, 10)), \
+            patch.object(viewer.threading, "Thread") as thread, viewer.app.test_client() as client:
+        preview = client.post("/api/analysis_calibration", json={
+            "video_path": str(source), "lens_correction": profile,
+        })
+        assert preview.status_code == 200
+        assert preview.json["lens_correction"] == profile
+        assert preview.json["lens_profile_sha256"] == calibration_data()[1]
+        edit = {**edit, "frame_height": 90, "lens_correction": profile,
+                "lens_profile_sha256": "outdated"}
+        payload = {"video_path": str(source), "lens_correction": profile, "calibration": edit}
+        response = client.post("/analyze", json=payload)
+        assert response.status_code == 400 and "Camera profile changed" in response.json["error"]
+        thread.assert_not_called()
+        edit["lens_profile_sha256"] = calibration_data()[1]
+        response = client.post("/analyze", json=payload)
+        assert response.status_code == 200
+        queued = thread.call_args.kwargs["args"]
+        assert queued[-2]["lens_profile_sha256"] == calibration_data()[1]
+        viewer.jobs.pop(response.json["job_id"], None)
+
+
+@pytest.mark.parametrize("manual_geometry", [False, True])
+def test_flight_mode_reaches_analyzer_without_becoming_lens_settings(scene, tmp_path, manual_geometry):
+    source, frame, _, edit = scene
+    payload = {"video_path": str(source), "ball_reconstruction": "flight-aware"}
+    if manual_geometry:
+        payload["calibration"] = {key: value for key, value in edit.items() if key != "lens_correction"}
+    with patch.object(viewer, "_calibration_frame", return_value=(frame, 10)), \
+            patch.object(viewer.threading, "Thread") as thread, viewer.app.test_client() as client:
+        response = client.post("/analyze", json=payload)
+    assert response.status_code == 200
+    queued = thread.call_args.kwargs["args"]
+    assert queued[6] is None  # No lens transform requested.
+    assert queued[7] == "flight_aware"
+    with patch.object(viewer, "RESULTS_DIR", tmp_path), \
+            patch.object(viewer, "prepare_video") as prepare, \
+            patch("src.pipeline.game_analyzer.GameAnalyzer") as analyzer:
+        try:
+            viewer._run_analysis(*queued)
+            assert analyzer.call_args.kwargs["ball_reconstruction_mode"] == "flight_aware"
+            prepare.assert_not_called()
+            assert viewer.jobs[queued[0]]["status"] == "done"
+        finally:
+            viewer.jobs.pop(queued[0], None)
+
+
+def test_invalid_ball_reconstruction_never_starts_job(scene):
+    source, _, _, _ = scene
+    with patch.object(viewer.threading, "Thread") as thread, viewer.app.test_client() as client:
+        response = client.post("/analyze", json={"video_path": str(source), "ball_reconstruction": "guess"})
+    assert response.status_code == 400
+    thread.assert_not_called()

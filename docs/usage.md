@@ -47,7 +47,7 @@ Start `python viewer.py` and open [localhost:5050](http://localhost:5050). A sec
 
 The preview and result share three net references: upper tape, lower mesh edge and player divider. Open the gear at the video's upper right, then **Calibration & sync**, to save a manual correction for all three together. Named camera setups live in `configs/court_setups.json`; job-local calibration does not change shared setups.
 
-For GoPro Wide/fisheye sources, enable **Straighten Wide / fisheye footage** and adjust the preview before placing court/net handles. Lens changes reset those handles. Analysis first creates a reusable corrected video, and both models and result playback consume that file. See [lens correction](lens_correction.md) for the CLI and limits with unknown HyperSmooth settings.
+For GoPro Wide/fisheye sources, enable **Straighten Wide / fisheye footage**, choose the HERO10 Wide/SuperView preset and recorded HyperSmooth mode, then check the preview before placing court/net handles. **Manual fit** remains available for other cameras/crops. Lens changes reset those handles. Preparation prefers CUDA/NVENC with the optional `requirements-lens-gpu.txt` dependency; both models and result playback consume the reusable corrected file. See [lens correction](lens_correction.md) for the CLI, fallback and limits with unknown HyperSmooth settings.
 
 ### Review tools
 
@@ -91,7 +91,7 @@ python analyze_video.py --help
 | `--match-config <json>` | Set non-game intervals, set boundaries and stable team mappings. Adapt `configs/match_config.example.json` to the actual recording. |
 | `--ball-ensemble` | Collect candidates from an additional tiled ball detector. |
 | `--ball-smooth light` | Change contact-preserving trajectory smoothing; default is `moderate` (7 frames). |
-| `--ball-reconstruction conservative` | Enable derived gap reconstruction; default is `off`. Other modes: `contact-aware`, `compare`. |
+| `--ball-reconstruction conservative` | Enable derived gap reconstruction; default is `off`. Other modes: `contact-aware`, `flight-aware`, `compare`. |
 | `--no-player-identity` | Keep raw tracking without offline roster identity. |
 | `--no-player-substitutions` | Keep the six-player roster; do not detect substitutions or add substitute IDs (P7, P8, ...). |
 | `--player-identity-side a` | Move roster identity from default near side `b` to far side `a`; contact-author model scope remains separate. |
@@ -134,6 +134,8 @@ python analyze_video.py `
 Keep the original run's other options, including its spotter checkpoint, when reproducing its event path. Changed model inputs can require new predictions even if ball and pose outputs already exist. See [cache contracts and saved-result rendering](model_output_cache.md).
 
 Reconstruction remains separate from observations. `compare` stores conservative/contact-aware variants and selects conservative output. Reconstructed points affect the FSM only with `--reconstruction-affects-fsm`, which admits accepted high-confidence points. Off-camera gaps stay missing.
+
+`flight-aware` adds quadratic fits for clear airborne gaps up to 0.6 seconds, with observed support on both sides, bounded fit error, acceleration, speed and uncertainty. Known contacts and off-camera flags block filling. Flight-fit confidence remains below the FSM acceptance threshold; these points are geometry estimates. The upload page exposes the same mode under **Ball gap reconstruction**. See [new-hall adaptation](new_hall_adaptation.md) for review tools and whole-source validation.
 
 ## Open existing results
 

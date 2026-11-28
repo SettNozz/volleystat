@@ -1,6 +1,6 @@
 # Volleystat - Agent Context
 
-Updated: 2026-11-10. Code, CLI `--help`, tests, and config files override prose when they disagree.
+Updated: 2026-11-28. Code, CLI `--help`, tests, and config files override prose when they disagree.
 
 ## Mission and priorities
 
@@ -19,13 +19,14 @@ Primary outputs:
 ## Non-negotiable data rules
 
 - Authoritative human labels are the completed sources in `data/full_video_gold`.
-- Verified active checkpoint training dataset: `data/event_clips_three_full_gold_causal_120f_v1` (MLflow manifest/features parameters).
-- Current active snapshot: 414 human-labelled clips, 410 core four-class examples, from three complete 4K videos:
+- Preserved base checkpoint dataset: `data/event_clips_three_full_gold_causal_120f_v1` (MLflow manifest/features parameters).
+- Preserved base snapshot: 414 human-labelled clips, 410 core four-class examples, from three complete 4K videos:
   - `j0gRhgFCgIs_4_4k`
   - `j3BO9GgUFBI_3_4k`
   - `Khe4P8QcJkg_5_4k`
-- `Khe4P8QcJkg_5_4k` is the primary validation source. The preserved `data/event_clips_4k_gold_v1/split_policy.json` specifies the same whole-source split.
-- The older 430-clip `data/event_clips_4k_gold_v1` remains unchanged; do not confuse it with the actual current checkpoint training source.
+- Production event models add partial human labels from `en9RD3w5Kw8`; training provenance, source groups and measured limits are in `docs/new_hall_adaptation_round1.md`. Partial adaptation does not make that recording completed gold.
+- `Khe4P8QcJkg_5_4k` is the base model's primary cross-video validation source. The preserved `data/event_clips_4k_gold_v1/split_policy.json` specifies the same whole-source split.
+- The older 430-clip `data/event_clips_4k_gold_v1` remains unchanged; do not confuse it with the preserved 414-clip base or the new adaptation export.
 - Split by complete `source_video`. Never random-split adjacent clips from one video across train/validation/test.
 - Human labels are trusted. FSM/model labels are weak labels and must retain provenance.
 - Reconstructed occluded-ball coordinates are derived data, never detector ground truth. Do not add them as YOLO ball boxes or train detector from them.
@@ -52,6 +53,11 @@ python viewer.py
 # http://localhost:5050
 ```
 
+Windows desktop launcher: `scripts/start_viewer.ps1` restarts only this checkout's
+viewer on its selected port (default 5050), interrupting any active analysis in
+that viewer; unrelated listeners are refused. `scripts/install_viewer_shortcut.ps1`
+installs or refreshes the CourtSense shortcut.
+
 Calibration:
 
 ```powershell
@@ -65,7 +71,7 @@ Current high-value analysis options:
 --ball-ensemble
 --ball-imgsz N
 --no-ball-dp
---ball-reconstruction off|conservative|contact-aware|compare
+--ball-reconstruction off|conservative|contact-aware|flight-aware|compare
 --reconstruction-contacts <JSON>
 --reconstruction-affects-fsm
 --ball-smooth N|light|moderate|strong|off
@@ -179,11 +185,12 @@ Main code:
 ## Ball trajectory invariants
 
 - Primary detector comes from logical model `ball_detector`; tiled second opinion from `ball_detector_tiled`.
-- Since 2026-11-08 `ball_detector` is `best_fullframe` fine-tuned at imgsz 1920 (MLflow `volleystat_ball_detector_1920`); it only runs at 1920. The 1280 model stays as `volleystat_ball_detector` / `models/best_fullframe`; use it with `--ball-imgsz 1280`. Measured 0.967 vs 0.944 after DP on the `6_tiPcRYGcBtc` window and 0.881 vs 0.843 raw on 369 contacts, 1.7x ball cost. Weights and imgsz are both in the ball cache key, so old ball caches are not reused. Registry downloads are cached per MLflow name, and a registry file other than the pin is flagged `sha256_mismatch`.
+- `ball_detector` is the user-promoted new-hall adaptation at imgsz 1920 (MLflow `volleystat_ball_detector_1920`); it only runs at 1920. The previous 1920 and 1280 models remain available. Deployment, regression limits and rollback metadata: `docs/new_hall_adaptation_round1.md`. Weights and imgsz are in the ball cache key. Registry downloads are cached per MLflow name; offline selection must match the configured pin, while a reachable registry's other bytes are flagged `sha256_mismatch`.
 - Static-source suppression runs before global solver and again on selected trajectory where needed.
 - Global DP chooses candidate identity. Smoother refines coordinate noise; it must not smooth across contacts, gaps, restarts, or impossible jumps.
 - Default smoothing is `moderate` (7 frames).
 - Reconstruction default is `off`.
+- Opt-in `flight-aware` adds bounded quadratic airborne-gap fits after conservative reconstruction; derived points never carry detector boxes. New-hall review tools and limits: `docs/new_hall_adaptation.md`.
 - `compare` stores conservative/contact-aware variants and uses conservative output.
 - Reconstruction must not affect FSM unless `--reconstruction-affects-fsm`; then only accepted high-confidence points enter clean replay.
 - Original observed values and derived values must remain recoverable in annotations.
@@ -231,7 +238,7 @@ serve | reception | pass | attack
 
 Raw `other`, `free_ball`, `dig`, `block`, and richer contact semantics remain in annotations. Collapse rules live in `action_recognition/event_clips/config.py`.
 
-Verified active model dataset paths:
+Preserved base-model dataset paths:
 
 ```text
 data/event_clips_three_full_gold_causal_120f_v1/manifest.json
@@ -242,7 +249,7 @@ Older 430-clip gold data remains at `data/event_clips_4k_gold_v1`. Full-video hu
 
 Feature schema: `resolution_normalized_v2`. Event features contain 10 trajectory + 8 pose channels. Confirm manifest and feature sidecar before training.
 
-Current training command:
+Base-model training command:
 
 ```powershell
 python -m action_recognition.training.train_event_sequence `
@@ -256,6 +263,11 @@ python -m action_recognition.training.train_event_sequence `
 ```
 
 Run cross-video model selection before `--final-fit`. Do not resurrect metrics or checkpoint claims from merged_v4/merged_v5 experiments as current results.
+
+The promoted adaptation uses a separate versioned export (535 manifest clips,
+531 core examples); its sequence model retains the base normalization and
+inactive-channel mask. See `docs/new_hall_adaptation_round1.md`. Never rewrite
+the base features or label an adaptation training-fit score as held-out accuracy.
 
 ## Human annotation
 
@@ -274,6 +286,8 @@ Full-video annotator:
 python -m action_recognition.annotator.full_video_annotator --manifest data\event_clips_4k_gold_v1\manifest.json
 # http://localhost:5058
 ```
+
+Multi-recording/set review: `scripts/evaluation/prepare_annotation_collection.py` prepares fresh media/frame packages; `action_recognition.annotator.annotation_collection --collection <JSON>` indexes them. GPU-encoded cuts or stream copies with verified frame-alignment sidecars are supported. Full-video manifests can declare `videos` with `source_video_group`; all cuts retain one original group. Completion is explicit human status, never inferred. See `docs/new_hall_adaptation.md`.
 
 Exporter produces enriched events, rallies/score, event clips, spotting labels, dense targets, phase segments, QC, and source manifest:
 
@@ -357,6 +371,11 @@ Optional Wide/fisheye correction (`src/video/lens_correction.py`) prepares a sep
 video before analysis; preview and export share the same maps. Calibrate the corrected
 image, bind handles to the lens settings, and use that video for inference and playback.
 Never reuse raw-image detections on corrected pixels. See `docs/lens_correction.md`.
+Preparation prefers the optional CUDA NV12 backend (`src/video/lens_gpu.py`);
+HERO10 Wide/SuperView presets and backend versions are bound to calibration/cache
+identity. Full-range 8-bit `yuvj420p` is GPU-compatible; retain the H.264 VUI range
+flag and its versioned color-metadata identity. Keep VP9 presentation handling on the FFmpeg bridge. See the lens docs
+for measurements, HyperSmooth crop assumptions and CPU fallback.
 Saving a manual viewer correction must persist tape endpoints, mesh bottom and
 the court-centre divider together; reloading must preserve all three lines.
 
@@ -459,8 +478,8 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   `--require-model-cache` forbids inference. New weights invalidate only their
   stage; post-processing changes never invalidate raw outputs.
   `scripts/model_cache.py inspect|import-reid`. See `docs/model_output_cache.md`.
-- **Contact spotter**: `--contact-spotter <ckpt>`; viewer uploads use
-  `models/contact_spotter/spotter_20261028_v1.pt` when present. A
+- **Contact spotter**: `--contact-spotter <ckpt>`; every viewer upload resolves
+  the current `contact_spotter` registry entry, with a pinned offline fallback. A
   `contact_spotter_v1` checkpoint (trainer `scripts/models/train_contact_spotter.py`,
   loader `action_recognition/rally_spotting/contact_spotter.py`) must ship its
   members, normalisation and decode constraints. It replaces `all_events`/`ev`,
@@ -604,6 +623,8 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   replacement for `all_events`.
 
 ## Research and experiment history
+
+New-hall training, explicitly user-requested production promotion and partial-source evaluation limits: `docs/new_hall_adaptation_round1.md`.
 
 Dated experiment notes (annotation projects, benchmarks, measured numbers,
 artifact paths, ports and their caveats) live verbatim in

@@ -1,13 +1,13 @@
 """Preview and prepare a separate rectilinear video using one fisheye map.
 
-The adjustable equidistant model is a manual starting point for Wide footage,
-not factory calibration for a particular GoPro or HyperSmooth setting. All
-downstream coordinates belong to the prepared video, never to the raw source.
+Ready HERO10 profiles and an adjustable equidistant model share preview maps
+with video preparation. All downstream coordinates belong to the prepared
+video, never to the raw source. The CUDA backend works on native NV12 planes.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from fractions import Fraction
@@ -25,7 +25,7 @@ import time
 import cv2
 import numpy as np
 
-VERSION = "fisheye_rectification_v1"
+VERSION = "fisheye_rectification_v2"
 DEFAULT_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "rectified_videos"
 
 
@@ -34,6 +34,8 @@ class LensCorrection:
     enabled: bool = False
     horizontal_fov_deg: float = 130.0
     balance: float = 0.5
+    preset: str = "manual"
+    hypersmooth: str = "unknown"
 
     @classmethod
     def from_dict(cls, value=None):
@@ -41,11 +43,18 @@ class LensCorrection:
             return cls()
         if not isinstance(value, dict):
             raise ValueError("Lens correction must be an object")
-        if set(value) - {"enabled", "horizontal_fov_deg", "balance"}:
+        if set(value) - {"enabled", "horizontal_fov_deg", "balance", "preset", "hypersmooth"}:
             raise ValueError("Unknown lens correction setting")
         enabled = value.get("enabled", False)
         if not isinstance(enabled, bool):
             raise ValueError("Lens correction enabled must be true or false")
+        from src.video.lens_profiles import PRESETS, HYPERSMOOTH
+        preset = value.get("preset", "manual")
+        hypersmooth = value.get("hypersmooth", "unknown")
+        if not isinstance(preset, str) or preset not in PRESETS:
+            raise ValueError("Unknown lens correction preset")
+        if not isinstance(hypersmooth, str) or hypersmooth not in HYPERSMOOTH:
+            raise ValueError("HyperSmooth must be unknown, off, on or boost")
         numbers = []
         for key, default, lower, upper in (
             ("horizontal_fov_deg", 130.0, 60, 170), ("balance", 0.5, 0, 1),
@@ -60,10 +69,14 @@ class LensCorrection:
             if not math.isfinite(number) or not lower <= number <= upper:
                 raise ValueError(f"{key} must be between {lower} and {upper}")
             numbers.append(number)
-        return cls(enabled, *numbers)
+        return cls(enabled, *numbers, preset, hypersmooth)
 
     def to_dict(self):
-        return asdict(self)
+        if self.preset == "manual":
+            return {"enabled": self.enabled, "horizontal_fov_deg": self.horizontal_fov_deg,
+                    "balance": self.balance}
+        return {"enabled": self.enabled, "preset": self.preset,
+                "hypersmooth": self.hypersmooth, "balance": self.balance}
 
 
 @lru_cache(maxsize=2)
@@ -71,6 +84,9 @@ def correction_maps(width: int, height: int, profile: LensCorrection):
     """Build full-resolution maps once; previews and export share these maps."""
     if width < 2 or height < 2:
         raise ValueError("Lens correction needs an image at least 2 by 2 pixels")
+    if profile.preset != "manual":
+        from src.video.lens_profiles import preset_maps
+        return preset_maps(width, height, profile)
     focal = width / math.radians(profile.horizontal_fov_deg)
     camera = np.array([[focal, 0, (width - 1) / 2],
                        [0, focal, (height - 1) / 2], [0, 0, 1]], dtype=np.float64)
@@ -146,8 +162,20 @@ def _rectified_frames(cap, first, profile):
                 break
 
 
+def _cached_video(target, source, identity):
+    video = target / f"{source.stem}.mp4"
+    metadata = target / "lens_correction.json"
+    if not target.exists():
+        return None
+    if metadata.is_file() and video.is_file():
+        record = json.loads(metadata.read_text(encoding="utf-8"))
+        if record.get("identity") == identity and record.get("output_sha256") == _sha(video):
+            return video, {**record, "reused": True}
+    raise ValueError(f"Incomplete or changed corrected video; use another output directory: {target}")
+
+
 def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTORY,
-                  encoder="auto", progress=None):
+                  encoder="auto", backend="auto", progress=None):
     """Return a verified, reusable derived video and its provenance record.
 
     Does not run detectors, update source annotations, or overwrite existing
@@ -158,31 +186,56 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
         raise ValueError(f"Video not found: {source}")
     if not profile.enabled:
         return source, {}
+    if backend not in {"auto", "cuda", "cpu"}:
+        raise ValueError("Backend must be auto, cuda or cpu")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("Lens correction requires ffmpeg and ffprobe on PATH")
     if progress:
         progress({"stage": "lens_correction", "progress": 0,
-                  "message": "Checking the Wide video preparation..."})
+                  "message": "Checking video lens correction..."})
     source_stat = source.stat()
     source_sha = _sha(source)
-    identity = {"version": VERSION, "source_sha256": source_sha,
-                "profile": profile.to_dict(), "opencv": cv2.__version__, "encoder": encoder}
-    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
     directory = Path(directory).resolve()
-    target = directory / key
-    video = target / f"{source.stem}.mp4"
-    metadata = target / "lens_correction.json"
-    if target.exists():
-        if metadata.is_file() and video.is_file():
-            record = json.loads(metadata.read_text(encoding="utf-8"))
-            if record.get("identity") == identity and record.get("output_sha256") == _sha(video):
-                return video, {**record, "reused": True}
-        raise ValueError(f"Incomplete or changed corrected video; use another output directory: {target}")
-
+    # Valid v1 manual artifacts already match the requested projection. Reuse
+    # them rather than preparing another full recording after this upgrade.
+    if backend == "auto" and encoder == "auto" and profile.preset == "manual":
+        legacy = {"version": "fisheye_rectification_v1", "source_sha256": source_sha,
+                  "profile": profile.to_dict(), "opencv": cv2.__version__, "encoder": encoder}
+        key = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()[:20]
+        cached = _cached_video(directory / key, source, legacy)
+        if cached:
+            return cached
     info = _probe(source)
     stream = next((s for s in info["streams"] if s["codec_type"] == "video"), None)
     if stream is None:
         raise ValueError("The source contains no video stream")
+    selected_encoder = _encoder(encoder)
+    from src.video import lens_gpu
+    rotated = any(item.get("rotation", 0) for item in stream.get("side_data_list", []))
+    # FFmpeg names full-range 8-bit 4:2:0 yuvj420p; NVDEC exposes it as NV12 too.
+    gpu_format = (stream.get("pix_fmt") in {"yuv420p", "yuvj420p", "nv12"} and not rotated
+                  and stream.get("codec_name") in {"h264", "hevc", "vp9", "av1"})
+    gpu = lens_gpu.available() if gpu_format and backend != "cpu" and selected_encoder == "h264_nvenc" else None
+    if backend == "cuda" and (not gpu or not gpu_format):
+        raise ValueError("CUDA preparation requires CUDA PyTorch, PyNvVideoCodec 2.2.4, NVENC and 8-bit 4:2:0 input")
+    use_gpu = bool(gpu and gpu_format)
+    identity = {"version": VERSION, "source_sha256": source_sha,
+                "profile": profile.to_dict(), "opencv": cv2.__version__, "encoder": encoder,
+                "backend": lens_gpu.BACKEND_VERSION if use_gpu else "opencv",
+                **({"gpu_runtime": gpu} if use_gpu else {})}
+    if use_gpu and lens_gpu.is_full_range(stream):
+        # Previous full-range CUDA artifacts lacked the H.264 range flag.
+        identity["color_metadata"] = "h264_full_range_v1"
+    if profile.preset != "manual":
+        from src.video.lens_profiles import calibration_data
+        identity["profile_data_sha256"] = calibration_data()[1]
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
+    target = directory / key
+    video = target / f"{source.stem}.mp4"
+    metadata = target / "lens_correction.json"
+    cached = _cached_video(target, source, identity)
+    if cached:
+        return cached
     try:
         fps = Fraction(stream["r_frame_rate"])
         average = Fraction(stream.get("avg_frame_rate", stream["r_frame_rate"]))
@@ -190,7 +243,6 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
         raise ValueError("Could not read a constant video frame rate") from exc
     if fps <= 0 or average <= 0 or abs(float(average / fps) - 1) > .001:
         raise ValueError("Wide correction requires constant-frame-rate footage; normalize timing first")
-    selected_encoder = _encoder(encoder)
     cap = cv2.VideoCapture(str(source))
     ok, first = cap.read()
     if not ok:
@@ -200,7 +252,7 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
     if width % 2 or height % 2:
         cap.release()
         raise ValueError("Wide correction requires even video dimensions for H.264 playback")
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    total = round(float(info.get("format", {}).get("duration", stream.get("duration", 0))) * float(fps))
     try:
         directory.mkdir(parents=True, exist_ok=True)
         # Each preparation owns its staging directory. Publish only after validation.
@@ -209,6 +261,7 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
         cap.release()
         raise
     partial = staging / video.name
+    elementary = staging / "corrected.h264"
     audio = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
     audio_options = ["-c:a", "copy"] if audio.get("codec_name") in {
         "aac", "mp3", "opus", "ac3", "eac3", "alac",
@@ -221,38 +274,67 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
                 else ["-preset", "medium", "-crf", "16"])
     command += ["-pix_fmt", "yuv420p", *audio_options, "-movflags", "+faststart", str(partial)]
     count = 0
+    decoder_name = "opencv"
     process = None
     started = published = time.monotonic()
     try:
         with tempfile.TemporaryFile() as errors:
-            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                       stderr=errors, **_run_options())
-            try:
-                with closing(_rectified_frames(cap, first, profile)) as frames:
-                    for frame in frames:
-                        process.stdin.write(frame.tobytes())
-                        count += 1
-                        now = time.monotonic()
-                        if progress and now - published >= .5:
-                            rate = count / max(now - started, .001)
-                            percent = min(99, 100 * count / max(total, count))
-                            progress({"stage": "lens_correction", "progress": percent,
-                                      "video_percent": percent, "frame_current": count, "frame_total": total,
-                                      "processing_fps": rate, "eta_sec": max(0, total - count) / rate,
-                                      "message": "Straightening Wide footage before analysis..."})
-                            published = now
-            except (BrokenPipeError, OSError) as exc:
-                process.stdin.close()
-                process.wait()
-                errors.seek(0)
-                detail = errors.read().decode(errors="replace")[-2000:]
-                raise ValueError("Corrected video encoding failed: " + detail) from exc
-            finally:
-                if not process.stdin.closed:
+            if use_gpu:
+                cap.release()
+                try:
+                    count, decoder_name = lens_gpu.encode(
+                        source, elementary, stream, fps, correction_maps(width, height, profile),
+                        total=total, progress=progress, run_options=_run_options(), errors=errors)
+                except (RuntimeError, OSError) as exc:
+                    raise ValueError(f"GPU correction failed: {exc}. Use --backend cpu for this source.") from exc
+                if progress:
+                    progress({"stage": "lens_correction", "progress": 99,
+                              "message": "GPU correction finished; copying audio and validating video..."})
+                mux = ["ffmpeg", "-hide_banner", "-nostdin", "-n", "-v", "error",
+                       "-r", str(fps), "-i", str(elementary), "-i", str(source),
+                       "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "copy", *audio_options]
+                if lens_gpu.is_full_range(stream):
+                    # Container tags alone do not set the encoder's H.264 VUI.
+                    mux += ["-bsf:v", "h264_metadata=video_full_range_flag=1"]
+                for field, option in (("color_range", "-color_range"), ("color_space", "-colorspace"),
+                                      ("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc")):
+                    if stream.get(field) and stream[field] != "unknown":
+                        mux += [option, stream[field]]
+                mux += ["-movflags", "+faststart", str(partial)]
+                result = subprocess.run(mux, stdout=subprocess.DEVNULL, stderr=errors, **_run_options())
+                if result.returncode:
+                    errors.seek(0)
+                    raise ValueError("Corrected audio/video mux failed: " + errors.read().decode(errors="replace")[-2000:])
+                elementary.unlink()
+            else:
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                           stderr=errors, **_run_options())
+                try:
+                    with closing(_rectified_frames(cap, first, profile)) as frames:
+                        for frame in frames:
+                            process.stdin.write(frame.tobytes())
+                            count += 1
+                            now = time.monotonic()
+                            if progress and now - published >= .5:
+                                rate = count / max(now - started, .001)
+                                percent = min(99, 100 * count / max(total, count))
+                                progress({"stage": "lens_correction", "backend": "opencv", "progress": percent,
+                                          "video_percent": percent, "frame_current": count, "frame_total": total,
+                                          "processing_fps": rate, "eta_sec": max(0, total - count) / rate,
+                                          "message": "Straightening footage on CPU (GPU preparation unavailable or disabled)..."})
+                                published = now
+                except (BrokenPipeError, OSError) as exc:
                     process.stdin.close()
-            if process.wait() != 0:
-                errors.seek(0)
-                raise ValueError("Corrected video encoding failed: " + errors.read().decode(errors="replace")[-2000:])
+                    process.wait()
+                    errors.seek(0)
+                    detail = errors.read().decode(errors="replace")[-2000:]
+                    raise ValueError("Corrected video encoding failed: " + detail) from exc
+                finally:
+                    if not process.stdin.closed:
+                        process.stdin.close()
+                if process.wait() != 0:
+                    errors.seek(0)
+                    raise ValueError("Corrected video encoding failed: " + errors.read().decode(errors="replace")[-2000:])
         if count == 0:
             raise ValueError("No frames were corrected")
         output_info = _probe(partial)
@@ -269,7 +351,9 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
                   "output_sha256": _sha(partial), "output_video_path": str(video),
                   "coordinate_space": "rectified_image_pixels", "frame_width": width, "frame_height": height,
                   "frames": count, "fps": str(fps), "encoder": selected_encoder,
-                  "model": "manual_equidistant_fisheye", "factory_calibrated": False}
+                  "backend": identity["backend"], "decoder": decoder_name,
+                  "model": "manual_equidistant_fisheye" if profile.preset == "manual" else profile.preset,
+                  "factory_calibrated": False}
         (staging / metadata.name).write_text(json.dumps(record, indent=2), encoding="utf-8")
         # rename refuses an existing nonempty target; concurrent runs cannot replace it.
         staging.rename(target)
@@ -280,6 +364,6 @@ def prepare_video(source, profile: LensCorrection, *, directory=DEFAULT_DIRECTOR
             process.kill()
             process.wait()
         if staging.exists():
-            for owned in (partial, staging / metadata.name):
+            for owned in (partial, elementary, staging / metadata.name):
                 owned.unlink(missing_ok=True)
             staging.rmdir()

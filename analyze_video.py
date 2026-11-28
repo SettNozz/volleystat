@@ -172,11 +172,12 @@ def main():
                              "ball trajectory globally after the video is read")
     parser.add_argument(
         "--ball-reconstruction",
-        choices=("off", "conservative", "contact-aware", "compare"),
+        choices=("off", "conservative", "contact-aware", "flight-aware", "compare"),
         default="off",
         help=(
             "Offline detector-gap reconstruction. compare stores both variants "
-            "and uses conservative as active output (default: off)"
+            "and uses conservative as active output; flight-aware also fits "
+            "supported airborne gaps up to 0.6 seconds (default: off)"
         ),
     )
     parser.add_argument(

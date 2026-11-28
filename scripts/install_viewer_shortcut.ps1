@@ -28,7 +28,7 @@ foreach ($folder in $folders) {
     $link.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -Port $Port"
     $link.WorkingDirectory = $projectRoot
     $link.IconLocation = "$icon,0"
-    $link.Description = "Start the CourtSense volleyball viewer"
+    $link.Description = "Restart the CourtSense volleyball viewer with the current code"
     $link.Save()
     Move-Item -LiteralPath $staged -Destination $path -Force
     Write-Host "Shortcut: $path"

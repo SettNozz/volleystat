@@ -15,9 +15,11 @@ from src.video.lens_correction import DEFAULT_DIRECTORY, LensCorrection, prepare
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video", required=True, help="Original video; it is never overwritten")
-    parser.add_argument("--profile", required=True, help="JSON with enabled, horizontal_fov_deg and balance")
+    parser.add_argument("--profile", required=True, help="Lens JSON: manual fit or a HERO10 Wide/SuperView preset")
     parser.add_argument("--output-dir", default=str(DEFAULT_DIRECTORY), help="Directory for reusable corrected videos")
     parser.add_argument("--encoder", choices=("auto", "h264_nvenc", "libx264"), default="auto")
+    parser.add_argument("--backend", choices=("auto", "cuda", "cpu"), default="auto",
+                        help="Auto prefers CUDA correction and NVENC; cpu retains OpenCV correction")
     parser.add_argument("--preview", metavar="PNG", help="Write one corrected preview image instead of a full video")
     parser.add_argument("--seconds", type=float, default=0, help="Preview time in seconds")
     args = parser.parse_args()
@@ -55,7 +57,7 @@ def main():
                     last_report = now
 
             video, record = prepare_video(source, profile, directory=args.output_dir, encoder=args.encoder,
-                                          progress=report)
+                                          backend=args.backend, progress=report)
             print(json.dumps({"video": str(video), "provenance": record}, indent=2))
     except (ValueError, OSError) as exc:
         parser.exit(1, f"{exc}\n")

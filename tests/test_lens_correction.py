@@ -147,3 +147,33 @@ def test_preparation_workers_preserve_frame_order_and_decode_errors():
             for frame in frames:
                 observed.append(int(frame[0, 0, 0]))
     assert observed == [0, 1, 2, 3]
+
+
+def test_valid_v1_manual_preparation_is_reused_without_loading_gpu(source_video, tmp_path, monkeypatch):
+    from src.video import lens_gpu
+    identity = {"version": "fisheye_rectification_v1", "source_sha256": hashlib.sha256(source_video.read_bytes()).hexdigest(),
+                "profile": LensCorrection(True).to_dict(), "opencv": cv2.__version__, "encoder": "auto"}
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
+    folder = tmp_path / "prepared" / key
+    folder.mkdir(parents=True)
+    output = folder / source_video.name
+    output.write_bytes(source_video.read_bytes())
+    record = {"identity": identity, "output_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
+    (folder / "lens_correction.json").write_text(json.dumps(record))
+
+    def unexpected_work(*args, **kwargs):
+        raise AssertionError("A valid legacy preparation must not initialize a decoder or GPU")
+
+    monkeypatch.setattr(cv2, "VideoCapture", unexpected_work)
+    monkeypatch.setattr(lens_gpu, "available", unexpected_work)
+    same, cached = prepare_video(source_video, LensCorrection(True), directory=tmp_path / "prepared")
+    assert same == output and cached["reused"]
+
+
+def test_explicit_cuda_request_refuses_missing_gpu_dependency(source_video, tmp_path, monkeypatch):
+    from src.video import lens_correction, lens_gpu
+    monkeypatch.setattr(lens_correction, "_encoder", lambda requested: "h264_nvenc")
+    monkeypatch.setattr(lens_gpu, "available", lambda: None)
+    with pytest.raises(ValueError, match="CUDA preparation requires"):
+        prepare_video(source_video, LensCorrection(True), directory=tmp_path / "prepared", backend="cuda")
+    assert not (tmp_path / "prepared").exists()

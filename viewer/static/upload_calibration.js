@@ -9,9 +9,19 @@ const uploadCalibration = (() => {
   const time = el('previewTime'), timeline = el('previewTimeline');
   const lensEnabled = el('lensCorrectionEnabled');
   const lensFov = el('lensFov'), lensBalance = el('lensBalance');
-  const lensSettings = () => lensEnabled?.checked ? {
-    enabled: true, horizontal_fov_deg: Number(lensFov.value), balance: Number(lensBalance.value),
-  } : null;
+  const lensPreset = el('lensPreset'), lensHyperSmooth = el('lensHyperSmooth');
+  const lensSettings = () => {
+    if (!lensEnabled?.checked) return null;
+    const preset = lensPreset?.value || 'manual';
+    const settings = { enabled: true, balance: Number(lensBalance.value) };
+    return preset === 'manual'
+      ? { ...settings, horizontal_fov_deg: Number(lensFov.value) }
+      : { ...settings, preset, hypersmooth: lensHyperSmooth.value || 'unknown' };
+  };
+  const sameLens = (left, right) => {
+    const keys = new Set([...Object.keys(left || {}), ...Object.keys(right || {})]);
+    return [...keys].every(key => left?.[key] === right?.[key]);
+  };
   let lastSecond = null;
   let original, edit, anchors, drag, path, pending;
   let requestNumber = 0;
@@ -95,6 +105,7 @@ const uploadCalibration = (() => {
         original = {
           frame_width: w, frame_height: h,
           lens_correction: data.lens_correction || null,
+          lens_profile_sha256: data.lens_profile_sha256 || null,
           court_corners: data.court_corners ||
             [[w * .2, h * .4], [w * .8, h * .4], [w * .97, h * .94], [w * .03, h * .94]],
           net_tape: data.net_tape.length === 3
@@ -351,6 +362,9 @@ const uploadCalibration = (() => {
     el('lensCorrectionSettings').hidden = !lensEnabled.checked;
     el('lensFovValue').textContent = lensFov.value + '°';
     el('lensBalanceValue').textContent = Math.round(Number(lensBalance.value) * 100) + '%';
+    const manual = !lensPreset?.value || lensPreset.value === 'manual';
+    el('lensManualSettings').hidden = !manual;
+    el('lensHyperSmoothSettings').hidden = manual;
   }
   function changeLens() {
     // Raw-image handles cannot survive a change to the image projection.
@@ -361,6 +375,7 @@ const uploadCalibration = (() => {
     if (input.value.trim()) load();
   }
   lensEnabled?.addEventListener('change', changeLens);
+  [lensPreset, lensHyperSmooth].forEach(control => control?.addEventListener('change', changeLens));
   [lensFov, lensBalance].forEach(control => {
     control?.addEventListener('input', updateLensLabels);
     control?.addEventListener('change', changeLens);
@@ -394,8 +409,7 @@ const uploadCalibration = (() => {
       const lens = lensSettings();
       const editedLens = edit?.lens_correction;
       if (lens && (!edit || selectedPath !== path ||
-          !editedLens || editedLens.horizontal_fov_deg !== lens.horizontal_fov_deg ||
-          editedLens.balance !== lens.balance || !editedLens.enabled)) {
+          !editedLens || !sameLens(editedLens, lens))) {
         throw new Error('Preview the lens correction and align the court before analyzing.');
       }
       if (!edit || selectedPath !== path) return {};

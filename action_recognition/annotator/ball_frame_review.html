@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ball frame review</title>
+<style>
+body{margin:0;background:#101820;color:#e8edf3;font:15px system-ui}header,main{padding:16px 24px}header{border-bottom:1px solid #344453}h1{font-size:22px;margin:0 0 8px}button,select{background:#253747;color:#fff;border:1px solid #567084;border-radius:6px;padding:9px 12px;cursor:pointer}button:hover{background:#385367}.primary{background:#146c48}.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.muted{color:#a9bac9;font-size:13px}a{color:#71c7ff}.layout{display:grid;grid-template-columns:minmax(0,1fr) 245px;gap:18px}.viewport{overflow:auto;max-height:75vh;border:1px solid #405363;background:#000}.stage{position:relative;width:100%;line-height:0}.stage img{width:100%;display:block}.stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}#loupe{width:220px;height:220px;background:#000;border:1px solid #567084}#status{min-height:22px;color:#ffd572}.boxrow{margin:8px 0;display:flex;gap:5px;align-items:center}.boxrow button{padding:5px}#reasons{margin:8px 0}label{cursor:pointer}@media(max-width:800px){.layout{grid-template-columns:1fr}.viewport{max-height:60vh}}
+</style>
+<header>
+  <h1>Ball frame review</h1>
+  <div id="progress">Loading review queue…</div>
+  <p class="muted">Draw boxes around every visible volleyball. Mark the active match ball only when you can identify it. Hints are suggestions; they never become labels automatically.</p>
+  {% if contacts_url %}<a id="contextLink" href="{{ contacts_url }}" data-base="{{ contacts_url }}" target="_blank" rel="noopener">{% if context_video_id %}Open this frame in video{% else %}Review contact events{% endif %}</a>{% endif %}
+</header>
+<main>
+  <div class="tools">
+    <button id="previous">Previous (P)</button><button id="next">Skip / next (N)</button>
+    <button id="save" class="primary">Save boxes &amp; next (Enter)</button>
+    <button id="absent">No visible ball (0)</button><button id="unsure">Unsure</button>
+    <label>Missing-ball reason <select id="absenceReason"><option value="unknown">Unknown</option><option value="off_camera">Off camera</option><option value="occluded">Occluded</option><option value="out_of_play">Out of play</option></select></label>
+    <button id="reset">Reset edits (Esc)</button>
+    <label>Zoom <input id="zoom" type="range" min="1" max="8" value="1" step=".25"></label>
+  </div>
+  <div id="status" role="status"></div>
+  <div class="layout">
+    <div class="viewport" id="viewport"><div class="stage" id="stage">
+      <img id="image" alt="Native video frame to annotate"><canvas id="canvas" aria-label="Draw ball bounding boxes"></canvas>
+    </div></div>
+    <aside>
+      <strong id="frameLabel"></strong><p id="reasons" class="muted"></p>
+      <canvas id="loupe" width="440" height="440" aria-label="Native pixel magnifier"></canvas>
+      <p class="muted">Pointer magnifier: 48 native pixels. Draw a tight rectangle around the visible ball.</p>
+      <label><input id="showHint" type="checkbox"> Show review hint</label><br>
+      <label><input id="showProposals" type="checkbox"> Show model proposals</label>
+      <div id="boxes"></div>
+      <button id="clearActive">Active match ball unknown</button>
+      <p class="muted">Green boxes: your labels. Gold: active match ball. A marks the last box active. Delete removes the last box. Saving No visible ball explicitly confirms an empty frame.</p>
+    </aside>
+  </div>
+</main>
+<script>
+let queue, index=0, boxes=[], active=null, drag=null, dirty=false, busy=false, imageReady=false;
+const el=id=>document.getElementById(id), image=el('image'), canvas=el('canvas'), ctx=canvas.getContext('2d');
+const apiBase={{ request.script_root | tojson }};
+const current=()=>queue.frames[index];
+function message(text){el('status').textContent=text;}
+function updateProgress(){
+  const reviewed=Object.values(queue.reviews).filter(row=>row.verified).length;
+  el('progress').textContent=`${queue.source} · ${reviewed}/${queue.frames.length} verified · frame ${index+1}/${queue.frames.length}`;
+}
+function point(event){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(canvas.width,(event.clientX-r.left)*canvas.width/r.width)),Math.max(0,Math.min(canvas.height,(event.clientY-r.top)*canvas.height/r.height))];}
+function paint(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!queue||!imageReady)return;
+  const unit=canvas.width/Math.max(1,canvas.getBoundingClientRect().width);
+  const rectangle=(box,color,dashed=false)=>{ctx.strokeStyle=color;ctx.lineWidth=2*unit;ctx.setLineDash(dashed?[4*unit,4*unit]:[]);ctx.strokeRect(box[0],box[1],box[2]-box[0],box[3]-box[1]);};
+  if(el('showProposals').checked)for(const box of current().raw_model_proposals||[])rectangle(box,'#aeb6be',true);
+  if(el('showHint').checked&&current().review_hint?.xy){const [x,y]=current().review_hint.xy;ctx.strokeStyle='#f6b3ff';ctx.lineWidth=unit;ctx.setLineDash([3*unit,3*unit]);ctx.beginPath();ctx.moveTo(x-12*unit,y);ctx.lineTo(x+12*unit,y);ctx.moveTo(x,y-12*unit);ctx.lineTo(x,y+12*unit);ctx.stroke();}
+  boxes.forEach((box,i)=>rectangle(box,i===active?'#ffd65c':'#45ffc3'));
+  if(drag)rectangle([Math.min(drag.start[0],drag.end[0]),Math.min(drag.start[1],drag.end[1]),Math.max(drag.start[0],drag.end[0]),Math.max(drag.start[1],drag.end[1])],'#fff');
+  ctx.setLineDash([]);
+}
+function renderBoxes(){
+  el('boxes').replaceChildren();
+  boxes.forEach((box,i)=>{const row=document.createElement('div');row.className='boxrow';const label=document.createElement('span');label.textContent=`Ball ${i+1}`;const choose=document.createElement('button');choose.textContent=i===active?'Active':'Mark active';choose.onclick=()=>{active=i;dirty=true;renderBoxes();paint();};const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>{boxes.splice(i,1);if(active===i)active=null;else if(active>i)active--;dirty=true;renderBoxes();paint();};row.append(label,choose,remove);el('boxes').append(row);});
+}
+function load(){
+  if(!queue||busy)return;
+  const frame=current(), review=queue.reviews[frame.id];
+  imageReady=false;image.style.visibility='hidden';
+  for(const id of ['save','absent','unsure'])el(id).disabled=true;
+  boxes=structuredClone(review?.boxes||[]);active=review?.active_box_index??null;drag=null;dirty=false;
+  el('absenceReason').value=review?.absence_reason||'unknown';
+  canvas.width=frame.width;canvas.height=frame.height;
+  el('frameLabel').textContent=`Frame ${frame.frame} · ${(frame.frame/queue.fps).toFixed(2)} s`;
+  el('reasons').textContent=frame.reasons.join(' · ').replaceAll('_',' ');
+  const contextLink=el('contextLink');if(contextLink&&queue.context_video_id){const target=new URL(contextLink.dataset.base,location.href);target.searchParams.set('video',queue.context_video_id);target.searchParams.set('frame',String(frame.frame));contextLink.href=target.href;}
+  image.onload=()=>{imageReady=true;image.style.visibility='visible';for(const id of ['save','absent','unsure'])el(id).disabled=false;paint();};
+  image.onerror=()=>message('Cannot load the native frame. Reload before labeling.');
+  image.src=apiBase+'/image/'+encodeURIComponent(frame.id);
+  message(review?`Saved: ${review.status}. You can revise it.`:'Unreviewed. Draw visible balls or choose No visible ball.');
+  updateProgress();renderBoxes();paint();
+}
+function move(delta){if(!queue||busy)return;if(dirty){message('Save with Enter, or reset edits with Esc before skipping.');return;}index=Math.max(0,Math.min(queue.frames.length-1,index+delta));load();}
+async function save(status){
+  if(!queue||busy)return;
+  if(!imageReady){message('Wait for the native frame to load before labeling.');return;}
+  if(status==='visible'&&!boxes.length){message('Draw at least one box, or choose No visible ball.');return;}
+  if(status!=='visible'&&boxes.length){message('Reset boxes before marking this frame absent or unsure.');return;}
+  busy=true;
+  try{const frame=current();const response=await fetch(apiBase+'/api/review/'+encodeURIComponent(frame.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,boxes,active_box_index:active,absence_reason:status==='absent'?el('absenceReason').value:null})});const data=await response.json();if(!response.ok)throw Error(data.error||'Save failed');queue.reviews[frame.id]=data;dirty=false;busy=false;if(index<queue.frames.length-1)move(1);else{updateProgress();message('Saved. End of queue; previous frames remain editable.');}}
+  catch(error){message(error.message);}finally{busy=false;}
+}
+canvas.addEventListener('pointerdown',event=>{if(event.button!==0||busy||!imageReady)return;drag={start:point(event),end:point(event),id:event.pointerId};canvas.setPointerCapture(event.pointerId);});
+canvas.addEventListener('pointermove',event=>{const p=point(event);const loupe=el('loupe').getContext('2d');loupe.fillStyle='#000';loupe.fillRect(0,0,440,440);if(image.complete&&image.naturalWidth)loupe.drawImage(image,p[0]-24,p[1]-24,48,48,0,0,440,440);if(drag&&drag.id===event.pointerId){drag.end=p;paint();}});
+canvas.addEventListener('pointerup',event=>{if(!drag||drag.id!==event.pointerId)return;const a=drag.start,b=point(event);if(Math.abs(a[0]-b[0])>=2&&Math.abs(a[1]-b[1])>=2){boxes.push([Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]);dirty=true;message('Unsaved box. Enter saves; A marks the last box as the active match ball.');}drag=null;renderBoxes();paint();});
+canvas.addEventListener('lostpointercapture',()=>{drag=null;paint();});
+el('zoom').oninput=()=>{el('stage').style.width=(Number(el('zoom').value)*100)+'%';paint();};
+el('showHint').onchange=el('showProposals').onchange=paint;
+el('previous').onclick=()=>move(-1);el('next').onclick=()=>move(1);
+el('save').onclick=()=>save('visible');el('absent').onclick=()=>save('absent');el('unsure').onclick=()=>save('unsure');
+el('reset').onclick=load;el('clearActive').onclick=()=>{active=null;dirty=true;renderBoxes();paint();};
+document.addEventListener('keydown',event=>{if(event.target.matches('input,select,textarea'))return;const key=event.key.toLowerCase();if(key==='enter'){event.preventDefault();save('visible');}else if(key==='0')save('absent');else if(key==='n'||key==='arrowright')move(1);else if(key==='p'||key==='arrowleft')move(-1);else if(key==='escape')load();else if(key==='a'&&boxes.length){active=boxes.length-1;dirty=true;renderBoxes();paint();}else if(key==='delete'&&boxes.length){boxes.pop();if(active>=boxes.length)active=null;dirty=true;renderBoxes();paint();}});
+fetch(apiBase+'/api/queue').then(async response=>{if(!response.ok)throw Error('Cannot read review queue');queue=await response.json();load();}).catch(error=>message(error.message));
+</script>
+</html>

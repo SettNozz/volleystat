@@ -119,6 +119,30 @@ def test_registry_can_be_switched_off(registry, weights):
     assert resolved.source == "fallback"
 
 
+def test_offline_old_cache_cannot_override_a_new_production_pin(registry, weights, tmp_path, monkeypatch):
+    directory = mr.CACHE_DIR / "test_ball_detector" / "1"
+    directory.mkdir(parents=True)
+    (directory / "best.pt").write_bytes(b"old-production")
+    weights.write_bytes(b"new-production")
+    config = config_for(weights, sha256=mr.sha256_of(weights))
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:59999")
+    resolved = mr.resolve_model("ball_detector", config=config)
+    assert resolved.source == "fallback" and resolved.path == weights
+    assert "sha256_mismatch" not in resolved.extra
+
+
+def test_offline_cache_chooses_the_pin_instead_of_a_newer_staging_version(registry, weights, monkeypatch):
+    for version, contents in (("2", weights.read_bytes()), ("3", b"other-staging-model")):
+        directory = mr.CACHE_DIR / "test_ball_detector" / version
+        directory.mkdir(parents=True)
+        (directory / "best.pt").write_bytes(contents)
+    config = config_for(weights, sha256=mr.sha256_of(weights))
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:59999")
+    resolved = mr.resolve_model("ball_detector", config=config)
+    assert resolved.source == "cache" and resolved.version == "2"
+    assert "sha256_mismatch" not in resolved.extra
+
+
 def test_unknown_name_is_a_programming_error(registry):
     with pytest.raises(KeyError):
         mr.resolve_model("no_such_model", config={})

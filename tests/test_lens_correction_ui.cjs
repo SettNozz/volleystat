@@ -35,7 +35,7 @@ const sandbox = {
       last_second: 100, setups: [], court_corners: [[100, 100], [540, 100], [600, 340], [40, 340]],
       net_tape: [[100, 80], [540, 80]],
       // Flask sorts JSON keys; field order must not invalidate a matching profile.
-      lens_correction: lens ? { balance: lens.balance, enabled: true, horizontal_fov_deg: lens.horizontal_fov_deg } : null,
+      lens_correction: lens ? Object.fromEntries(Object.keys(lens).sort().map(key => [key, lens[key]])) : null,
     }) };
   },
 };
@@ -64,6 +64,21 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(options().lens_correction.horizontal_fov_deg, 112.6);
   assert.equal(options().calibration.lens_correction.horizontal_fov_deg, 112.6);
   assert.equal(requests.at(-1).seconds, 20);
+
+  el('lensPreset').value = 'gopro_hero10_wide';
+  el('lensHyperSmooth').value = 'on';
+  el('lensPreset').listeners.change();
+  assert.throws(options, /Wait for/);
+  await settle();
+  assert.deepEqual(options().lens_correction,
+    { enabled: true, balance: 0.5, preset: 'gopro_hero10_wide', hypersmooth: 'on' });
+  assert.equal(el('lensManualSettings').hidden, true);
+  el('lensPreset').value = 'gopro_hero10_superview';
+  el('lensHyperSmooth').value = 'boost';
+  el('lensHyperSmooth').listeners.change();
+  await settle();
+  assert.equal(options().calibration.lens_correction.preset, 'gopro_hero10_superview');
+  assert.equal(options().lens_correction.hypersmooth, 'boost');
 
   el('videoPath').value = 'another.mp4';
   el('videoPath').listeners.input();

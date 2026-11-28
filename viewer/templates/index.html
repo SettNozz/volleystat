@@ -120,13 +120,33 @@ button.link-button:hover { background: none; }
       Straighten Wide / fisheye footage
     </label>
     <div id="lensCorrectionSettings" hidden>
-      <label for="lensFov">Wide correction: <output id="lensFovValue">130°</output></label>
-      <input type="range" id="lensFov" min="60" max="170" step="0.1" value="130" style="width:100%">
+      <label for="lensPreset">Camera lens</label>
+      <select id="lensPreset">
+        <option value="gopro_hero10_wide">GoPro HERO10 — Wide to Linear</option>
+        <option value="gopro_hero10_superview">GoPro HERO10 — SuperView to Linear</option>
+        <option value="manual">Manual fit / other lens</option>
+      </select>
+      <div id="lensHyperSmoothSettings">
+        <label for="lensHyperSmooth">HyperSmooth when recorded</label>
+        <select id="lensHyperSmooth">
+          <option value="unknown">Unknown — starts with the uncropped profile</option>
+          <option value="off">Off</option>
+          <option value="on">On / High</option>
+          <option value="boost">Boost</option>
+        </select>
+        <p class="hint">Ready HERO10 profiles include lens calibration and SuperView unstretching.
+          Match HyperSmooth when known: stabilization and exported crops change the projection.
+          Use Manual fit for other cameras or footage that no longer matches the camera profile.</p>
+      </div>
+      <div id="lensManualSettings" hidden>
+        <label for="lensFov">Wide correction: <output id="lensFovValue">130°</output></label>
+        <input type="range" id="lensFov" min="60" max="170" step="0.1" value="130" style="width:100%">
+      </div>
       <label for="lensBalance">Framing: <output id="lensBalanceValue">50%</output></label>
       <input type="range" id="lensBalance" min="0" max="1" step="0.05" value="0.5" style="width:100%">
-      <p class="hint">Adjust until court lines look straight, then align the court and net.
+      <p class="hint">Check the corrected preview, then align the court and net.
         Lower framing crops the edges; higher framing keeps more of the view and may show black borders.
-        Check several preview times if camera stabilization was enabled.</p>
+        Check several preview times if camera stabilization was enabled. Preparation uses GPU when available.</p>
     </div>
     <button type="button" id="previewCalibration">Preview and edit court &amp; net</button>
     <p class="hint" id="calibrationStatus" role="status"></p>
@@ -156,6 +176,14 @@ button.link-button:hover { background: none; }
       <p class="hint" id="calibrationHint"></p>
     </section>
 
+    <label for="ballReconstruction">Ball gap reconstruction</label>
+    <select id="ballReconstruction">
+      <option value="off">Off — keep detector trajectory</option>
+      <option value="conservative">Conservative — short gaps and occlusions</option>
+      <option value="flight-aware">Supported flights — fit airborne gaps up to 0.6 s</option>
+      <option value="contact-aware">Contact-aware — occlusions and contact hints</option>
+    </select>
+    <p class="hint">Reconstructed points are shown with dashed lines. Unsupported gaps and off-camera periods stay empty.</p>
     <label>Net profile</label>
     <select id="netProfile">
       <option value="mixed" selected>Mixed — 2.34 m</option>
@@ -219,6 +247,7 @@ function startAnalysis() {
       video_path: path,
       net_profile: netProfile,
       refresh_net_floor: refreshNetFloor,
+      ball_reconstruction: document.getElementById('ballReconstruction').value,
       ...calibrationOptions,
     })
   })

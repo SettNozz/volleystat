@@ -14,10 +14,13 @@
       "registry_name": "volleystat_ball_detector_1920",
       "alias": "production",
       "artifact": "best.pt",
-      "fallback": "models/ball_fullframe_ft1920_20261108_v1/weights/best.pt",
+      "fallback": "models/new_hall_20261128_v1/ball_detector/best.pt",
       "imgsz": 1920,
-      "note": "best_fullframe fine-tuned 30 epochs at imgsz 1920 (scripts/evaluation/finetune_ball_detector.py); 0.967 vs 0.944 after DP on the 6_tiPcRYGcBtc window, 0.881 vs 0.843 raw on 369 contacts. Runs only at imgsz 1920; the 1280 model stays registered as volleystat_ball_detector",
-      "sha256": "8081c66377234fc4c16108ec8a23775fcbd8131add58c60b6fdd6a6b5fd7f618"
+      "note": "User-requested production promotion on 2026-11-28 of new-hall round 1. Human labels from en9RD3w5Kw8 plus legacy replay; independent new-hall validation pending. See docs/new_hall_adaptation_round1.md and the pinned deployment.json. Previous weights are preserved.",
+      "sha256": "145cb52d7f261d9bbf52fbed11e8556f1eb4475e0f14c0ab4d0f26cacbfd39d0",
+      "files": {
+        "deployment.json": "9d96ff06b8af93d19da94be2977320d7cc6ae8db29dfc5c8ef8336eaa68e3e99"
+      }
     },
     "ball_detector_tiled": {
       "registry_name": "volleystat_ball_detector_tiled",
@@ -57,25 +60,24 @@
       "registry_name": "volleystat_event_sequence",
       "alias": "production",
       "artifact": "final_event_sequence.pt",
-      "fallback": "action_recognition/models/experiments_three_full_gold_multiscale_v2/multiscale_final_three_videos_seed42/final_event_sequence.pt",
-      "note": "four-class causal multiscale final fit (410 core clips, seed 42); fold checkpoints are the leave-one-video-out models it was selected with. Restored 2026-11-08 from the byte-identical copies in results/event_team_pose_offline_20261027_v3.",
-      "sha256": "b199a523231432843787731324daf72df83ba3776969f87f64063df0cb281930",
+      "fallback": "models/new_hall_20261128_v1/event_sequence/final_event_sequence.pt",
+      "note": "User-requested production promotion on 2026-11-28 of new-hall round 1. Human labels from en9RD3w5Kw8 plus legacy replay; independent new-hall validation pending. See docs/new_hall_adaptation_round1.md and the pinned deployment.json. Previous weights are preserved.",
+      "sha256": "3a191c60231dce30de0bc2ec83b65f1e315759684f0276f963351f9e37119209",
       "files": {
-        "../multiscale_val_j0_seed42/best_event_sequence.pt": "ab0be74ca3859b9e352377405ccd303644e1235a37cba78d3d090ebb04116709",
-        "../multiscale_val_j3_seed42/best_event_sequence.pt": "7fe2bf2c2ec654b946e8753ef9c58f3518f088f20eff13159646fe09435c9ed7",
-        "../multiscale_val_khe_seed42/best_event_sequence.pt": "afb9d13749217fb8c4b1b956a73940c1fb79f8e342864e50750e07e9fb267467"
+        "deployment.json": "5fac230e39a0fd4ba656faead6cb10d808167f16ecc75951470c995e35a0304e"
       }
     },
     "contact_spotter": {
       "registry_name": "volleystat_contact_spotter",
       "alias": "production",
-      "artifact": "spotter_20261028_v1.pt",
-      "fallback": "models/contact_spotter/spotter_20261028_v1.pt",
-      "sha256": "86a2999795939ad3fb0cdd726fb1fa927d9db80555fdd9b0945aa09d635c7042",
+      "artifact": "spotter_20261128_v1.pt",
+      "fallback": "models/new_hall_20261128_v1/contact_spotter/spotter_20261128_v1.pt",
+      "sha256": "30601528bdeeb6568dcbecb7c6219c05a987d6a4a0d4c791ed12d114e3305814",
       "files": {
-        "spotter_20261028_v1.pt.json": "d6a85c47c5c8e806a1459b4e455bc38942516a95bf9ee4bd5ee525295adc9baf"
+        "deployment.json": "2e79ceed39270586bdda3120818cc0a87f5a4d9a313fd72e9ebc3a985c25ef09",
+        "spotter_20261128_v1.pt.json": "47449408dfc289766bed971299e10d73bcde6b958b0a25e06f134b107ba1a46b"
       },
-      "note": "contact_spotter_v1 final fit on the three gold videos (members, normalisation and decode constraints inside). Used by viewer uploads and --contact-spotter."
+      "note": "User-requested production promotion on 2026-11-28 of new-hall round 1. Human labels from en9RD3w5Kw8 plus legacy replay; independent new-hall validation pending. See docs/new_hall_adaptation_round1.md and the pinned deployment.json. Previous weights are preserved."
     },
     "contact_author": {
       "registry_name": "volleystat_contact_author",

@@ -11,7 +11,12 @@ typed contact on the right frame far more often than the rally state machine --
 [detection versus typing](contact_detection_vs_typing.md) for where its
 remaining error actually sits.
 
-## Train a checkpoint
+The current user-promoted checkpoint is the new-hall round 1 adaptation.
+Viewer uploads resolve `contact_spotter` for each job. Its permanent local
+fallback is `models/new_hall_20261128_v1/contact_spotter/spotter_20261128_v1.pt`.
+Deployment limits and rollback: [new-hall adaptation](new_hall_adaptation_round1.md#production-promotion).
+
+## Reproduce the preserved base checkpoint
 
 ```powershell
 python scripts\models\train_contact_spotter.py `
@@ -53,7 +58,7 @@ so the checkpoint can be audited without loading it.
 ```powershell
 python analyze_video.py --video "C:\path\game.webm" --output "results\game" `
   --calibration configs\court_calibration_youtube_4k_setup_1.json `
-  --contact-spotter models\contact_spotter\spotter_20261028_v1.pt
+  --contact-spotter models\new_hall_20261128_v1\contact_spotter\spotter_20261128_v1.pt
 ```
 
 The spotter runs after the clean FSM replay and after `pose_f` is rebuilt, over
