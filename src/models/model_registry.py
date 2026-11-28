@@ -22,8 +22,8 @@ Three rules make it usable rather than merely correct:
   being analysed.
 * **A downloaded version is cached by version number.** Artifacts are copied
   once into ``models/_registry_cache/<name>/<version>/``; later runs reuse them.
-  If the server is unreachable but a cache exists, the cache wins over the
-  fallback — a known version beats an unknown file.
+  Offline caches must match the configured pin. If no cached version matches,
+  use the local fallback, so a promotion cannot silently revert to old weights.
 * **An explicit path always wins.** ``--ball-model`` and friends are how you
   test something that is deliberately not in the registry yet; they bypass this
   module entirely and are recorded as ``override``.
@@ -333,18 +333,15 @@ def resolve_model(
         version = _lookup_version(client, registry_name, alias)
     except Exception as exc:
         cached = _cached_versions(cache_name)
-        if cached:
-            # A known version already on disk is a better answer than an
-            # unrelated file: the server being down does not change which
-            # weights this project decided on.
-            newest = cached[-1]
-            path = _cached_file(cache_name, newest, artifact)
-            if path:
-                warning = f"registry unreachable ({_short(exc)}); using cached version {newest}"
+        for cached_version in reversed(cached):
+            path = _cached_file(cache_name, cached_version, artifact)
+            pinned = entry.get("sha256")
+            if path and (not pinned or cached_sha256(path) == pinned):
+                warning = f"registry unreachable ({_short(exc)}); using cached version {cached_version}"
                 sha, warning = _check_pin(entry, path, extra, warning)
                 log.warning(f"{name}: {warning}")
                 return ResolvedModel(
-                    name=name, path=path, source="cache", version=newest,
+                    name=name, path=path, source="cache", version=cached_version,
                     alias=alias, sha256=sha, warning=warning, extra=extra,
                 )
         return _fallback(name, entry, _short(exc), allow_fallback)

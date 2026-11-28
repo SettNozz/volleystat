@@ -65,6 +65,14 @@ python -m pip install flask flask-cors pyarrow
 python scripts/models/install_player_reid.py
 ```
 
+New uploads use the promoted new-hall round 1 ball detector, sequence classifier
+and contact spotter through the `production` registry aliases. Persistent local
+weights live in `models/new_hall_20261128_v1`; the temporary D: training workspace
+is not required for inference. Offline cache selection respects the configured
+weight pins, and each upload resolves the current contact spotter again.
+Previous models remain available for rollback. See [deployment and measured
+limits](docs/new_hall_adaptation_round1.md#production-promotion).
+
 See [model setup](docs/usage.md#model-assets) for checks and optional stages. Once assets are installed, routine analysis runs locally without runtime model downloads.
 
 ### 2. Start CourtSense
@@ -73,7 +81,16 @@ See [model setup](docs/usage.md#model-assets) for checks and optional stages. On
 python viewer.py
 ```
 
-Open [localhost:5050](http://localhost:5050). Choose **Upload**, provide a local video path or drop a file, then open **Preview and edit court & net**. Adjust geometry for the camera and start analysis. Dropped files are copied into local `data/uploads/`.
+On Windows, install the **CourtSense** desktop shortcut with
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install_viewer_shortcut.ps1`.
+Each click restarts this checkout's viewer on port 5050 with the current code,
+then opens the library. Active analysis in that viewer is interrupted.
+Other ports and unrelated applications are left running.
+The launcher also works directly: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start_viewer.ps1`.
+
+Open [localhost:5050](http://localhost:5050). Choose **Upload**, provide a local video path or drop a file. The court and net preview opens automatically after upload, reuse of an existing copy, or leaving the path field. Adjust geometry for the camera and start analysis. Dropped files are copied into local `data/uploads/`; **Preview and edit court & net** can reopen the preview.
+
+For GoPro footage, enable **Straighten Wide / fisheye footage**, choose the ready **HERO10 Wide** or **SuperView** profile and match HyperSmooth before aligning the court. Other cameras retain **Manual fit**. Preparation automatically uses CUDA remapping and NVENC when the optional `requirements-lens-gpu.txt` dependency is installed with CUDA PyTorch, including full-range 8-bit HEVC (`yuvj420p`) for both presets and all HyperSmooth selections. The corrected video supplies calibration, detections and playback; originals remain intact. See [lens correction](docs/lens_correction.md) for settings, CLI preparation and stabilization limits.
 
 Saved analyses appear in the [results library](http://localhost:5050/library). The shared top menu offers **Video Analysis**, **Visual Stats** and **Player statistics**. Beside the video, one wide panel switches between **Team lineup**, **Set analysis** and **Player highlights** using its own buttons; Team lineup opens by default. **Events** starts enabled on every page load and appears at half its former size in the video's upper-left corner. Saved substitutions appear there too, with incoming/outgoing players retained for four seconds after the recorded change window even when another contact appears. **Attack origins** is in Visual Stats. **Edit players** adds names, jersey numbers, positions and photo choices; these browser-local profiles carry into highlights and statistics. Photo controls appear only inside the editor. Highlights share the main video and overlays, with a selected-player portrait, player/type filters, adjustable contact windows and sequential playback. **Set analysis** fills the panel height. Press **Space** outside interactive controls and dialogs to play or pause.
 
@@ -96,6 +113,10 @@ python analyze_video.py `
 ```
 
 Use a fresh output directory for each run. Review court and net alignment before relying on derived statistics. The [usage guide](docs/usage.md) covers contact spotting, match configuration, cache-only replay and video export; `python analyze_video.py --help` lists supported options.
+
+For missed ball detections during clear airborne motion, **Ball gap reconstruction → Supported flights** enables an optional quadratic fit across gaps up to 0.6 seconds. The CLI equivalent is `--ball-reconstruction flight-aware`. Reconstruction stays off by default; off-camera periods remain missing. See [new-hall review and adaptation](docs/new_hall_adaptation.md) for annotation tools, provenance and validation requirements.
+
+Multi-recording human review uses `scripts/evaluation/prepare_annotation_collection.py` and `python -m action_recognition.annotator.annotation_collection --collection <collection.json>`. Set copies can use GPU encoding or a frame-verified stream copy. The full-video annotator also accepts a `videos` manifest, preserves original source groups across set cuts, remembers playback position and records explicit human review completion. See [collection preparation](docs/new_hall_adaptation.md#multi-recording-preparation).
 
 ## Results
 
@@ -129,6 +150,7 @@ Default output is JSON plus interactive overlays on the original video. Keep the
 | [Match analytics](docs/match_analytics_v2.md) | Point confirmation, reception outcomes, sets and team mappings. |
 | [Statistics evidence](docs/statistics_evidence.md) | Reconciled contacts/rallies/points, metric video evidence and source-bound point reviews. |
 | [Human annotation](docs/contact_author_annotation.md) | Shared photo roster, author labels and movement review. |
+| [New-hall adaptation](docs/new_hall_adaptation_round1.md) | Versioned human-label snapshots, candidate training and limits of partial-source comparisons. |
 | [Performance notes](docs/performance.md) | Dated throughput measurements and optimization tradeoffs. |
 
 Research experiments and their limitations live in topical `docs/` guides and [experiment history](docs/agent_history.md). Contributor/agent rules live in [AGENTS.md](AGENTS.md).

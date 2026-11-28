@@ -1,0 +1,20 @@
+{
+  "camera": "GoPro HERO10 Black",
+  "license": "CC0-1.0",
+  "source": "https://github.com/gyroflow/lens_profiles/tree/main/GoPro",
+  "source_commit": "f93bef657d34fa5700a9fc68f5db00bbc370d0b2",
+  "calibrated_by": "Eddy",
+  "wide_16_9": {
+    "source_file": "GoPro_HERO10 Black_Wide_16by9.json",
+    "dimension": [3840, 2160],
+    "focal": [1796.3208206894308, 1797.22277342282],
+    "distortion": [0.034213889574164644, 0.06767320765357862, -0.07408969996955275, 0.029944425249175583]
+  },
+  "wide_4_3": {
+    "source_file": "GoPro_HERO10 Black_Wide_4by3.json",
+    "dimension": [5312, 3984],
+    "focal": [2373.2470636178646, 2374.1609863200747],
+    "distortion": [0.032857643499943856, 0.05573728082764548, -0.038398907176739244, 0.006864853954539248]
+  },
+  "hypersmooth_crop": {"unknown": 1.0, "off": 1.0, "on": 0.928, "boost": 0.745}
+}

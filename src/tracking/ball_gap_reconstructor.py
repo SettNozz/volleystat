@@ -19,6 +19,7 @@ Two policies are exposed for visual comparison:
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
@@ -192,7 +193,7 @@ class BallGapReconstructor:
         for ann in annotations:
             if "ball_raw" in ann:
                 continue
-            visible = _point(ann.get("ball"))
+            visible = None if ann.get("ball_out_of_frame") else _point(ann.get("ball"))
             # Existing linear fills are not detector-backed anchors.
             if ann.get("ball_interp"):
                 visible = None
@@ -218,7 +219,7 @@ class BallGapReconstructor:
             by_frame[frame] = ann
             ordered_frames.append(frame)
             point = _point(ann.get("ball_raw"))
-            if point is not None:
+            if point is not None and not ann.get("ball_out_of_frame"):
                 raw[frame] = point
 
         result: Dict[int, ReconstructedPoint] = {}
@@ -227,12 +228,17 @@ class BallGapReconstructor:
             conf = float(by_frame[frame].get("ball_raw_confidence") or 1.0)
             result[frame] = ReconstructedPoint(*point, "detected", _clamp(conf, 0.0, 1.0))
         summary.detected = len(result)
-        out_of_frame: set[int] = set()
+        out_of_frame: set[int] = {frame for frame, ann in by_frame.items() if ann.get("ball_out_of_frame")}
+        summary.out_of_frame = len(out_of_frame)
+        ordered_frames.sort()
 
         anchors = sorted(raw)
         for left_frame, right_frame in zip(anchors, anchors[1:]):
-            gap_frames = [f for f in ordered_frames if left_frame < f < right_frame]
+            gap_frames = ordered_frames[bisect_right(ordered_frames, left_frame):bisect_left(ordered_frames, right_frame)]
             if not gap_frames:
+                continue
+            if any(frame in out_of_frame for frame in gap_frames):
+                summary.gaps_rejected += 1
                 continue
             restart = bool(by_frame[right_frame].get("ball_new"))
 
@@ -389,7 +395,7 @@ class BallGapReconstructor:
         forward: bool,
     ) -> int:
         """Count nearby detector anchors belonging to one DP track."""
-        index = anchors.index(frame)
+        index = bisect_left(anchors, frame)
         indices = (
             range(index, len(anchors)) if forward
             else range(index, -1, -1)
@@ -418,7 +424,7 @@ class BallGapReconstructor:
         previous: bool,
         fallback: Point,
     ) -> Velocity:
-        index = anchors.index(frame)
+        index = bisect_left(anchors, frame)
         neighbour_index = index - 1 if previous else index + 1
         if 0 <= neighbour_index < len(anchors):
             neighbour_frame = anchors[neighbour_index]

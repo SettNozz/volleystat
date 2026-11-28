@@ -93,7 +93,7 @@ class BallTrajectoryMixin:
         if self.ball_reconstruction_mode != "off":
             active_mode = (
                 "conservative"
-                if self.ball_reconstruction_mode == "compare"
+                if self.ball_reconstruction_mode in {"compare", "flight_aware"}
                 else self.ball_reconstruction_mode
             )
             calibration = self.calibration
@@ -119,6 +119,16 @@ class BallTrajectoryMixin:
                     name: vars(summary) for name, summary in summaries.items()
                 },
             }
+            if self.ball_reconstruction_mode == "flight_aware":
+                from src.tracking.ball_flight_reconstructor import fill_supported_flights
+                flight = fill_supported_flights(
+                    stats.frame_annotations, int(reconstructor.width), int(reconstructor.height),
+                    float(getattr(self, "_current_fps", 30.0)),
+                    net_top=calibration.net_tape_top if calibration else None,
+                    contact_frames=[hint.frame for hint in self.reconstruction_contact_hints],
+                )
+                stats.ball_reconstruction["active_mode"] = "flight_aware"
+                stats.ball_reconstruction["flight_aware"] = flight
         after = sum(1 for a in stats.frame_annotations if a.get("ball"))
 
         stats.ball_detected_frames = after
