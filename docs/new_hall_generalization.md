@@ -1,0 +1,73 @@
+# New-hall generalization: court-relative spotter channels (2026-11-30)
+
+Goal: contact detection that transfers to a new hall and camera placement
+(the new halls film from ~3 m; most training data came from ~1 m) without
+labelling every hall. Two measures, user-authorized as experiment-only
+(candidates, no production change):
+
+* **A. `court_relative_v3` channels** (`action_recognition/rally_spotting/court_features.py`):
+  feet through the court homography in metres; the airborne ball relative to
+  the net at its own image column (lateral metres on the net line, height in
+  net heights above the tape, velocity in net heights per second); turn angle
+  and speed change; body-relative pose cues of the player nearest the ball;
+  near/far on-court player counts. Detector box size is left out because the
+  gold analyses predate `ball_size`. 20 channels.
+* **B. Geometric augmentation** (`augment_annotations`): the whole analysis is
+  re-projected through a random perspective warp (each frame corner moves up
+  to 8 %, zoom 0.85-1.15) with independent calibration jitter (sigma 8 px);
+  box sizes scale with the local area change. Four views per source; each
+  epoch draws one view per source, so step counts match the unaugmented runs.
+
+`ContactSpotter` loads either schema from the checkpoint's `feature_names`;
+v2 checkpoints behave as before.
+
+## Protocol
+
+`scripts/evaluation/hall_holdout_spotter.py`, outputs in
+`D:/videos_for_analysis_TM/hall_holdout_spotter_20261130_v1`.
+
+* Leave-one-hall-out: each new hall (Friday, BavUA, en9) is held out entirely;
+  training uses the three gold videos plus the other two halls (partial human
+  labels: contacts and explicit between-rally ranges, everything else ignored).
+* From scratch, same recipe for every variant: TCN 64 hidden, dilations to 64,
+  window 240 / stride 30, contact repeat 3, AdamW 1e-3, 8 epochs, five seeds
+  averaged, decode constraints counted from the gold phase tracks.
+* cuDNN non-deterministic for the folds (one epoch 135 s -> 7 s; a check run
+  gave F1 0.706 vs 0.705).
+* Inputs: Friday and BavUA from the imgsz 3840 analyses
+  (`ball_imgsz3840_e2e_20261130_v1`), en9 from its round-1 analysis.
+* Score: human contacts in the reviewed span, +/-6 frames, one-to-one;
+  "typed" also requires the six-type label.
+
+## Results (held-out hall)
+
+| Held out | v2 F1 / typed | v2+aug | v3 | v3+aug |
+|---|---:|---:|---:|---:|
+| Friday | 0.674 / 0.644 | 0.689 / 0.637 | 0.762 / 0.720 | **0.770 / 0.730** |
+| BavUA | 0.710 / 0.621 | 0.737 / 0.654 | **0.855** / 0.779 | 0.849 / **0.786** |
+| en9 | 0.761 / 0.690 | **0.777 / 0.711** | 0.738 / 0.681 | 0.769 / 0.708 |
+| **Mean** | 0.715 / 0.652 | 0.734 / 0.667 | 0.785 / 0.727 | **0.796 / 0.741** |
+
+v3 mostly removes false positives next to real contacts (duplicates):
+Friday 45 -> 22, BavUA 97 -> 38 within 18 frames of a human contact. On en9
+plain v3 lost serve recall (0.95 -> 0.67); augmentation restored most of it
+(0.86).
+
+Old hall, gold `Khe4P8QcJkg_5_4k` held out (trained on the other two gold
+videos and all three halls): v2 F1 0.921 / typed micro 0.821 / macro 0.733;
+v3+aug 0.908 / 0.830 / 0.772. No material regression.
+
+## Candidate
+
+`contact_spotter_v3_aug_all_halls.pt` in the experiment directory: v3+aug on
+all six sources, deterministic, five seeds. It has no held-out score of its
+own; quote the folds above. Not registered or promoted.
+
+## Limits
+
+One 5-seed ensemble per cell; seed variance was not measured, so the en9
+differences (+/-0.03) are within plausible noise, Friday/BavUA (+0.08/+0.14)
+are not. Three partial halls, one camera each; en9 is a different camera
+type (broadcast upload). Folds use the analyses' own court calibration;
+BavUA's is an analyst estimate. The four-class sequence model was not
+changed.

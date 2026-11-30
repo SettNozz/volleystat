@@ -8,7 +8,7 @@ The source checkout does not include local videos, production weights, calibrati
 
 | Model | Purpose |
 |---|---|
-| `ball_detector` | Primary full-frame ball detector, currently configured at input size 1920. |
+| `ball_detector` | Primary full-frame ball detector, trained at 1920 and configured at input size 3840 (native 4K width); see `docs/ball_native_resolution.md`. |
 | `ball_detector_tiled` | Optional second detector for `--ball-ensemble`. |
 | `pose_estimator` | YOLO11m-pose; default pose input size is 2560. |
 | `player_reid` | Pinned OSNet code/weight bundle for roster identity and cached appearance features. |

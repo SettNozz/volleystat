@@ -15,8 +15,8 @@
       "alias": "production",
       "artifact": "best.pt",
       "fallback": "models/new_hall_20261128_v1/ball_detector/best.pt",
-      "imgsz": 1920,
-      "note": "User-requested production promotion on 2026-11-28 of new-hall round 1. Human labels from en9RD3w5Kw8 plus legacy replay; independent new-hall validation pending. See docs/new_hall_adaptation_round1.md and the pinned deployment.json. Previous weights are preserved.",
+      "imgsz": 3840,
+      "note": "Runs at imgsz 3840 (native 4K width) since 2026-11-30, user-authorized: unseen-hall Friday contact F1 0.58 -> 0.73 without retraining, see docs/ball_native_resolution.md. User-requested production promotion on 2026-11-28 of new-hall round 1. Human labels from en9RD3w5Kw8 plus legacy replay; independent new-hall validation pending. See docs/new_hall_adaptation_round1.md and the pinned deployment.json. Previous weights are preserved.",
       "sha256": "145cb52d7f261d9bbf52fbed11e8556f1eb4475e0f14c0ab4d0f26cacbfd39d0",
       "files": {
         "deployment.json": "9d96ff06b8af93d19da94be2977320d7cc6ae8db29dfc5c8ef8336eaa68e3e99"

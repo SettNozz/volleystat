@@ -132,7 +132,10 @@ class ModelCacheMixin:
             # Leave room for pose inference and CUDA workspaces. If actual ball
             # inference needs more memory, the batch is reduced on demand.
             free_gib = free_bytes / (1024 ** 3)
-            batch_size = max(1, min(16, int((free_gib - 2) / 0.5)))
+            # About 0.5 GiB per frame at imgsz 1920; activations grow with area.
+            imgsz = int(settings.get('imgsz') or 1920)
+            per_frame_gib = 0.5 * (imgsz / 1920) ** 2
+            batch_size = max(1, min(16, int((free_gib - 2) / per_frame_gib)))
         self.ball_batch_size = batch_size
         self._ball_specs['primary'] = {**primary, 'settings': {**settings, 'batch_size': batch_size}}
         reason = 'cached detections' if best_coverage else 'available device memory'
