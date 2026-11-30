@@ -60,8 +60,14 @@ v3+aug 0.908 / 0.830 / 0.772. No material regression.
 ## Candidate
 
 `contact_spotter_v3_aug_all_halls.pt` in the experiment directory: v3+aug on
-all six sources, deterministic, five seeds. It has no held-out score of its
-own; quote the folds above. Not registered or promoted.
+all six sources, deterministic, five seeds, SHA256
+`51fb5f22272cfd512dabd7a07d856bb481cdcaa3b3abd2cd44b89c99e3cbd8d6`. It loads
+through `ContactSpotter.run` on full analyses (schema `court_relative_v3`,
+decode ok). It has no held-out score of its own; quote the folds above. Its
+training-fit on BavUA/Friday (recall 1.0, precision 0.64/0.55) is
+memorisation, and the lower precision than the held-out folds is a warning:
+check it on an independently labelled segment before any promotion. Not
+registered or promoted.
 
 ## Limits
 
