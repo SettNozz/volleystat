@@ -149,6 +149,14 @@ pretrain. Mean over runs with the production 0.2 s merge, F1 / typed F1
   cause is the gold calibration itself (its court quad covers a thin band and
   reads a 14.7 m net span), which the court-relative channels depend on.
 
+Shippable from-scratch candidate: `contact_spotter_v3_aug_scratch_all_halls_3m.pt`
+(gold + friday + bavua + en9, 3 members, deterministic, SHA256
+`ff9aa130a579d279aa9936b5321430faaae2fb88c6a9f199d418b461a26e6c80`). Hall B
+through `ContactSpotter.run` with the merge, same saved analysis: production
+spotter F1 0.862 / typed 0.756 (90 TP / 22 FP / 7 FN); candidate 0.860 / 0.792
+(89 / 21 / 8). It has no gold score of its own (gold is in its training);
+the Khe4 fold above estimates about -0.02 F1 there. Not promoted.
+
 ## Limits
 
 One 5-seed ensemble per cell; seed variance was not measured, so the en9
