@@ -69,6 +69,39 @@ memorisation, and the lower precision than the held-out folds is a warning:
 check it on an independently labelled segment before any promotion. Not
 registered or promoted.
 
+## Independent test: hall B (2026-12-07)
+
+`ots3jpQUUAc` 15:00-25:00 (hall B: elevated, oblique, fisheye; never used in
+any training or adaptation). The user calibrated the court in the viewer and
+labelled 97 contacts and 17 pause ranges afterwards; production and candidate
+predictions were saved before labelling
+(`D:/videos_for_analysis_TM/holdout_hallB_ots3_20261130_v1`). Production run:
+ball v3 at imgsz 3840, production spotter `spotter_20261129_v1`.
+
+| Model (none saw hall B) | F1 / typed | with W=12 merge | block-aware merge |
+|---|---:|---:|---:|
+| Production spotter (warm-started adaptation) | 0.764 / 0.659 | 0.904 / 0.794 | 0.879 / 0.773 |
+| v3+aug all-halls candidate (deterministic) | 0.742 / 0.666 | 0.915 / 0.830 | 0.848 / 0.762 |
+| Same-recipe fold: v2 | 0.690 / 0.596 | 0.869 / 0.765 | 0.854 / 0.744 |
+| Same-recipe fold: v2+aug | 0.709 / 0.637 | 0.875 / 0.802 | - |
+| Same-recipe fold: v3 | 0.762 / 0.691 | 0.881 / 0.806 | - |
+| Same-recipe fold: v3+aug | 0.774 / 0.696 | 0.904 / 0.809 | 0.856 / 0.770 |
+
+* With the same from-scratch recipe, v3+aug beats v2 on hall B as in the
+  folds (+0.08 F1, +0.10 typed). The warm-started production spotter matches
+  v3+aug; the shipped candidate scores 0.032 below the fold model trained on
+  the same sources, which bounds seed/run noise at roughly that size.
+* **Event merge.** Most false positives are second events within a few frames
+  of a real contact. Keeping only the most confident event within 12 frames
+  (W tuned on the friday/bavua/en9 folds only, then applied unchanged) lifts
+  every model on hall B to 0.87-0.92 F1. On gold Khe4 it raises detection F1
+  (v2 0.921 -> 0.936, v3+aug 0.908 -> 0.919) but lowers typed macro F1
+  (0.733 -> 0.695, 0.772 -> 0.694) because real attack->block pairs merge.
+  Exempting blocks keeps gold macro unchanged but gives back about half of the
+  hall-B gain. Not implemented in production.
+* Pose on hall B repeats the far-side gap (median 3 far players). Contact side
+  abstains (`camera_not_end_on`); contact-author side 0.894 on 94 matches.
+
 ## Limits
 
 One 5-seed ensemble per cell; seed variance was not measured, so the en9

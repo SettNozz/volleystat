@@ -54,6 +54,15 @@ NEW_HALLS = {
         "video_id": "en9RD3w5Kw8_set_1", "stride": 2, "review_end_seconds": 607.2,
         "group": "en9RD3w5Kw8"},
 }
+# Independent test halls: scored as a held-out fold, never in any training set.
+TEST_HALLS = {
+    "hallB": {
+        "annotations": Path("C:/Users/illya/Documents/volleyball_analitics/volleystat/results/viewer/"
+                            "job_1796061533890634800/ots3jpQUUAc_0900_1500_annotations.json"),
+        "project": D / "holdout_hallB_ots3_20261130_v1/review/full_video_annotations.json",
+        "video_id": "hallB_ots3_0900_1500", "stride": 1, "review_end_seconds": 600.0,
+        "group": "ots3jpQUUAc"},
+}
 VARIANTS = ("v2", "v2_aug", "v3", "v3_aug")
 AUG_COPIES = 4
 
@@ -120,7 +129,7 @@ def features(args):
         manifest["sources"][source["stem"]] = {"kind": "gold", "annotations": str(path), "annotation_sha256": sha(path),
                                                "frames": int(source["frames"]), "verified_contacts": int(source["verified_contacts"]),
                                                "label_source": "human full-video gold"}
-    for seed, (name, spec) in enumerate(NEW_HALLS.items()):
+    for seed, (name, spec) in enumerate({**NEW_HALLS, **TEST_HALLS}.items()):
         target = out / f"{name}.npz"
         project = load_json(spec["project"])
         if not target.exists():
@@ -251,7 +260,7 @@ def predict_events(trained, features, device):
 
 def score_hall(name, events):
     from scripts.evaluation.diagnose_new_hall_stages import human_labels, rally_windows, spotter_stage
-    spec = NEW_HALLS[name]
+    spec = {**NEW_HALLS, **TEST_HALLS}[name]
     fps = 30000 / 1001
     contacts, between = human_labels(spec["project"], spec["video_id"], fps)
     span_end = int(round(spec["review_end_seconds"] * fps))
@@ -293,6 +302,7 @@ def train(args):
     results_path = args.output / "fold_results.json"
     results = load_json(results_path) if results_path.exists() else {}
     for held in args.folds:
+        # Test halls never train; a training hall held out leaves the other halls in.
         train_names = [n for n in list(GOLD) + list(NEW_HALLS) if n != held]
         for variant in args.variants:
             key = f"{held}/{variant}"
