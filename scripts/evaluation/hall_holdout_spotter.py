@@ -168,7 +168,9 @@ def load_feature_sources(args, names, schema):
     return sources
 
 
-def train_variant(args, train_names, variant, device):
+def train_variant(args, train_names, variant, device, *, seeds=None, epochs=None, lr=1e-3,
+                  init=None, mean_std=None, clip=None, stride=None):
+    """From scratch by default; ``init`` (one state per seed) + ``mean_std`` fine-tune with frozen normalisation."""
     import torch
     from torch import nn
     from action_recognition.rally_spotting import dense_contacts as dc, spotter_dataset as sd
@@ -179,23 +181,30 @@ def train_variant(args, train_names, variant, device):
     augmented = variant.endswith("_aug")
     sources = load_feature_sources(args, train_names, schema)
     stacked = [view for s in sources for view in (s["views"] if augmented else s["views"][:1])]
-    mean = np.concatenate(stacked).mean(axis=0)
-    deviation = np.concatenate(stacked).std(axis=0)
-    deviation[deviation < 1e-6] = 1.0
+    if mean_std is not None:
+        mean, deviation = mean_std
+    else:
+        mean = np.concatenate(stacked).mean(axis=0)
+        deviation = np.concatenate(stacked).std(axis=0)
+        deviation[deviation < 1e-6] = 1.0
+    seeds = list(seeds if seeds is not None else args.seeds)
+    epochs = int(epochs if epochs is not None else args.epochs)
     weights = sd.class_weights([s["targets"] for s in sources], 25.0, "max")
     criterion = nn.CrossEntropyLoss(weight=torch.from_numpy(weights).to(device), ignore_index=dc.IGNORE_INDEX)
-    items = supervised_windows(sources, args.window, args.stride, args.contact_repeat)
+    items = supervised_windows(sources, args.window, stride or args.stride, args.contact_repeat)
     normalised = [[((v - mean) / deviation).astype(np.float32) for v in s["views"]] for s in sources]
     log(f"  {variant}: {len(sources)} sources, {len(items)} windows/epoch, input {stacked[0].shape[1]} channels")
     members, histories = [], []
-    for seed in args.seeds:
+    for member_index, seed in enumerate(seeds):
         torch.manual_seed(seed)
         rng = np.random.default_rng(seed)
         model = RallySpottingTCN(input_dim=stacked[0].shape[1], num_classes=dc.NUM_LABELS,
                                  hidden_dim=64, dilations=(1, 2, 4, 8, 16, 32, 64)).to(device)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+        if init is not None:
+            model.load_state_dict(init[member_index])
+        optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
         history = []
-        for epoch in range(args.epochs):
+        for epoch in range(epochs):
             epoch_started = time.time()
             model.train()
             view_of = [int(rng.integers(0, AUG_COPIES + 1)) if augmented else 0 for _ in sources]
@@ -213,6 +222,8 @@ def train_variant(args, train_names, variant, device):
                 loss = criterion(logits.reshape(-1, dc.NUM_LABELS), torch.from_numpy(y).to(device).reshape(-1))
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
+                if clip:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
                 optimizer.step()
                 losses.append(float(loss.detach()))
             history.append(float(np.mean(losses)))
@@ -326,6 +337,55 @@ def train(args):
     (args.output / "determinism.json").write_text(json.dumps(determinism, indent=1))
 
 
+def twostage(args):
+    """Production-style recipe per held-out hall: gold pretrain, then fine-tune.
+
+    Stage 1: gold only, from scratch, 8 epochs, lr 1e-3 (train_contact_spotter).
+    Stage 2: gold + the training halls, 4 epochs, lr 1e-4, gradient clip 1,
+    window stride 60, normalisation frozen from stage 1 (adaptation round 3).
+    Each run is an independent 3-member ensemble; scores are raw and with the
+    production 0.2 s near-duplicate merge.
+    """
+    import torch
+    from action_recognition.rally_spotting.contact_spotter import merge_near_duplicates
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # Parallel workers: one --run-index/--variants slice each, own results file.
+    path = args.output / f"twostage_results{args.results_tag}.json"
+    results = json.loads(path.read_text()) if path.exists() else {}
+    (args.output / "predictions_twostage").mkdir(exist_ok=True)
+    runs = [args.run_index] if args.run_index is not None else range(args.runs)
+    for run in runs:
+        seeds = [1000 * (run + 1) + offset for offset in (42, 43, 44)]
+        for variant in args.variants:
+            pretrained = None
+            for held in args.folds:
+                key = f"{held}/{variant}/run{run}"
+                if key in results:
+                    log(f"skip {key}")
+                    continue
+                started = time.time()
+                if pretrained is None:
+                    pretrained = train_variant(args, list(GOLD), variant, device, seeds=seeds, epochs=8, lr=1e-3)
+                train_names = [n for n in list(GOLD) + list(NEW_HALLS) if n != held]
+                tuned = train_variant(args, train_names, variant, device, seeds=seeds, epochs=4, lr=1e-4,
+                                      init=pretrained["members"], mean_std=(pretrained["mean"], pretrained["std"]),
+                                      clip=1.0, stride=60)
+                schema = variant.split("_")[0]
+                features = np.load(features_dir(args) / f"{held}.npz")[f"{schema}_0"]
+                events = predict_events(tuned, features, device)
+                merged, _ = merge_near_duplicates(events, 6)
+                raw_score = score_gold(held, events) if held in GOLD else score_hall(held, events)
+                merged_score = score_gold(held, merged) if held in GOLD else score_hall(held, merged)
+                results[key] = {"held_out": held, "variant": variant, "run": run, "seeds": seeds,
+                                "train_sources": train_names, "minutes": round((time.time() - started) / 60, 1),
+                                "raw": {k: raw_score[k] for k in ("tp", "fp", "fn", "precision_reviewed_span", "recall", "f1", "typed_f1")},
+                                "merge6": {k: merged_score[k] for k in ("tp", "fp", "fn", "precision_reviewed_span", "recall", "f1", "typed_f1")}}
+                (args.output / "predictions_twostage" / f"{held}_{variant}_run{run}.json").write_text(json.dumps(events))
+                path.write_text(json.dumps(results, indent=1))
+                log(f"{key}: raw F1 {raw_score['f1']} typed {raw_score['typed_f1']} | merge6 F1 {merged_score['f1']} "
+                    f"typed {merged_score['typed_f1']} ({results[key]['minutes']} min)")
+
+
 def final(args):
     """All gold + all new halls; a production-format candidate (never promoted here)."""
     import torch
@@ -357,11 +417,14 @@ def final(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("features", "train", "final"))
+    parser.add_argument("command", choices=("features", "train", "twostage", "final"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--folds", nargs="+", default=list(NEW_HALLS))
     parser.add_argument("--variants", nargs="+", default=list(VARIANTS))
     parser.add_argument("--variant", default="v3_aug")
+    parser.add_argument("--runs", type=int, default=3, help="twostage: independent ensembles per cell")
+    parser.add_argument("--run-index", type=int, default=None, help="twostage: only this run (parallel workers)")
+    parser.add_argument("--results-tag", default="", help="twostage: suffix of the results file")
     parser.add_argument("--features-dir", type=Path, default=None)
     parser.add_argument("--no-deterministic", dest="deterministic", action="store_false",
                         help="allow cuDNN autotuning (much faster; reruns differ slightly)")
@@ -371,7 +434,7 @@ def main():
     parser.add_argument("--stride", type=int, default=30)
     parser.add_argument("--contact-repeat", type=int, default=3)
     args = parser.parse_args()
-    {"features": features, "train": train, "final": final}[args.command](args)
+    {"features": features, "train": train, "twostage": twostage, "final": final}[args.command](args)
 
 
 if __name__ == "__main__":

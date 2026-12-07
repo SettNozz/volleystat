@@ -102,6 +102,30 @@ ball v3 at imgsz 3840, production spotter `spotter_20261129_v1`.
 * Pose on hall B repeats the far-side gap (median 3 far players). Contact side
   abstains (`camera_not_end_on`); contact-author side 0.894 on 94 matches.
 
+## Production recipe: gold pretrain + fine-tune (2026-12-07)
+
+`hall_holdout_spotter.py twostage`: stage 1 gold only, from scratch, 8 epochs,
+lr 1e-3; stage 2 gold + training halls, 4 epochs, lr 1e-4, clip 1, stride 60,
+normalisation frozen from stage 1 (the adaptation round-3 recipe). Three
+independent 3-member ensembles per cell, each new hall held out in turn,
+hall B never trained on. Six workers ran in parallel (the TCN is CPU-bound;
+GPU 17 % -> 80 %). Mean (min-max) over runs, F1 / typed F1:
+
+| Held out | v2 raw | v3+aug raw | v2 + 0.2 s merge | v3+aug + 0.2 s merge |
+|---|---:|---:|---:|---:|
+| Hall B | 0.732 / 0.634 | 0.767 / 0.721 | 0.854 (0.841-0.874) / 0.747 | 0.835 (0.802-0.856) / 0.787 |
+| Friday | 0.736 / 0.691 | 0.755 / 0.711 | 0.784 / 0.742 | 0.779 / 0.734 |
+| BavUA | 0.758 / 0.658 | 0.872 / 0.787 | 0.848 / 0.741 | 0.913 / 0.828 |
+| en9 | 0.786 / 0.730 | 0.821 / 0.758 | 0.886 / 0.826 | 0.891 / 0.832 |
+| **Mean** | 0.753 / 0.678 | 0.804 / 0.744 | 0.843 / 0.764 | 0.855 / 0.795 |
+
+With the production merge most of the detection gain is shared by both
+schemas (+0.012 mean F1); v3+aug keeps a typing gain (+0.031 typed, +0.040
+on hall B) and a large BavUA gain, and is level on Friday/en9. On hall B
+detection is 0.019 lower, inside the run spread. Gold is in stage 1 of every
+run, so this experiment has no gold regression check (see the from-scratch
+Khe4 fold above).
+
 ## Limits
 
 One 5-seed ensemble per cell; seed variance was not measured, so the en9
