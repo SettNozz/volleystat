@@ -343,44 +343,55 @@ def twostage(args):
     Stage 1: gold only, from scratch, 8 epochs, lr 1e-3 (train_contact_spotter).
     Stage 2: gold + the training halls, 4 epochs, lr 1e-4, gradient clip 1,
     window stride 60, normalisation frozen from stage 1 (adaptation round 3).
-    Each run is an independent 3-member ensemble; scores are raw and with the
-    production 0.2 s near-duplicate merge.
+    ``--recipe scratch`` instead trains once from scratch on gold + training
+    halls together (8 epochs, lr 1e-3, stride 30), with no intermediate
+    checkpoint. Each run is an independent 3-member ensemble; scores are raw and
+    with the production 0.2 s near-duplicate merge. A held-out gold video is also
+    left out of the stage-1 pretrain.
     """
     import torch
     from action_recognition.rally_spotting.contact_spotter import merge_near_duplicates
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     # Parallel workers: one --run-index/--variants slice each, own results file.
-    path = args.output / f"twostage_results{args.results_tag}.json"
+    prefix = "twostage" if args.recipe == "twostage" else "scratch"
+    path = args.output / f"{prefix}_results{args.results_tag}.json"
     results = json.loads(path.read_text()) if path.exists() else {}
-    (args.output / "predictions_twostage").mkdir(exist_ok=True)
+    (args.output / f"predictions_{prefix}").mkdir(exist_ok=True)
     runs = [args.run_index] if args.run_index is not None else range(args.runs)
     for run in runs:
         seeds = [1000 * (run + 1) + offset for offset in (42, 43, 44)]
         for variant in args.variants:
-            pretrained = None
+            pretrained = {}
             for held in args.folds:
                 key = f"{held}/{variant}/run{run}"
                 if key in results:
                     log(f"skip {key}")
                     continue
                 started = time.time()
-                if pretrained is None:
-                    pretrained = train_variant(args, list(GOLD), variant, device, seeds=seeds, epochs=8, lr=1e-3)
                 train_names = [n for n in list(GOLD) + list(NEW_HALLS) if n != held]
-                tuned = train_variant(args, train_names, variant, device, seeds=seeds, epochs=4, lr=1e-4,
-                                      init=pretrained["members"], mean_std=(pretrained["mean"], pretrained["std"]),
-                                      clip=1.0, stride=60)
+                if args.recipe == "scratch":
+                    tuned = train_variant(args, train_names, variant, device, seeds=seeds, epochs=8, lr=1e-3)
+                else:
+                    gold = tuple(g for g in GOLD if g != held)
+                    if gold not in pretrained:
+                        pretrained[gold] = train_variant(args, list(gold), variant, device, seeds=seeds,
+                                                         epochs=8, lr=1e-3)
+                    base = pretrained[gold]
+                    tuned = train_variant(args, train_names, variant, device, seeds=seeds, epochs=4, lr=1e-4,
+                                          init=base["members"], mean_std=(base["mean"], base["std"]),
+                                          clip=1.0, stride=60)
                 schema = variant.split("_")[0]
                 features = np.load(features_dir(args) / f"{held}.npz")[f"{schema}_0"]
                 events = predict_events(tuned, features, device)
                 merged, _ = merge_near_duplicates(events, 6)
                 raw_score = score_gold(held, events) if held in GOLD else score_hall(held, events)
                 merged_score = score_gold(held, merged) if held in GOLD else score_hall(held, merged)
-                results[key] = {"held_out": held, "variant": variant, "run": run, "seeds": seeds,
+                keep = ("tp", "fp", "fn", "precision_reviewed_span", "recall", "f1", "typed_f1", "typed_macro_f1")
+                results[key] = {"held_out": held, "variant": variant, "run": run, "seeds": seeds, "recipe": args.recipe,
                                 "train_sources": train_names, "minutes": round((time.time() - started) / 60, 1),
-                                "raw": {k: raw_score[k] for k in ("tp", "fp", "fn", "precision_reviewed_span", "recall", "f1", "typed_f1")},
-                                "merge6": {k: merged_score[k] for k in ("tp", "fp", "fn", "precision_reviewed_span", "recall", "f1", "typed_f1")}}
-                (args.output / "predictions_twostage" / f"{held}_{variant}_run{run}.json").write_text(json.dumps(events))
+                                "raw": {k: raw_score[k] for k in keep if k in raw_score},
+                                "merge6": {k: merged_score[k] for k in keep if k in merged_score}}
+                (args.output / f"predictions_{prefix}" / f"{held}_{variant}_run{run}.json").write_text(json.dumps(events))
                 path.write_text(json.dumps(results, indent=1))
                 log(f"{key}: raw F1 {raw_score['f1']} typed {raw_score['typed_f1']} | merge6 F1 {merged_score['f1']} "
                     f"typed {merged_score['typed_f1']} ({results[key]['minutes']} min)")
@@ -398,7 +409,7 @@ def final(args):
     names = list(GOLD) + list(NEW_HALLS)
     trained = train_variant(args, names, args.variant, device)
     schema = args.variant.split("_")[0]
-    output = args.output / f"contact_spotter_{args.variant}_all_halls.pt"
+    output = args.output / (args.final_name or f"contact_spotter_{args.variant}_all_halls.pt")
     if output.exists():
         raise FileExistsError(output)
     provenance = {"experiment": str(args.output), "variant": args.variant, "trained_on": names,
@@ -424,6 +435,9 @@ def main():
     parser.add_argument("--variant", default="v3_aug")
     parser.add_argument("--runs", type=int, default=3, help="twostage: independent ensembles per cell")
     parser.add_argument("--run-index", type=int, default=None, help="twostage: only this run (parallel workers)")
+    parser.add_argument("--final-name", default=None, help="final: checkpoint file name")
+    parser.add_argument("--recipe", choices=("twostage", "scratch"), default="twostage",
+                        help="twostage: gold pretrain + fine-tune; scratch: one stage on everything")
     parser.add_argument("--results-tag", default="", help="twostage: suffix of the results file")
     parser.add_argument("--features-dir", type=Path, default=None)
     parser.add_argument("--no-deterministic", dest="deterministic", action="store_false",

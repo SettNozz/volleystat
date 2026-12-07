@@ -126,6 +126,29 @@ detection is 0.019 lower, inside the run spread. Gold is in stage 1 of every
 run, so this experiment has no gold regression check (see the from-scratch
 Khe4 fold above).
 
+## From scratch vs two-stage (2026-12-07)
+
+`--recipe scratch`: one stage on gold + training halls together (8 epochs,
+lr 1e-3, stride 30), no intermediate checkpoint. Same three runs per cell;
+the gold Khe4 fold leaves Khe4 out of every stage, including the two-stage
+pretrain. Mean over runs with the production 0.2 s merge, F1 / typed F1
+(gold also typed macro):
+
+| Variant / recipe | New halls mean | Hall B | Friday | BavUA | en9 | Gold Khe4 |
+|---|---:|---:|---:|---:|---:|---:|
+| v2 two-stage | 0.843 / 0.764 | 0.854 / 0.747 | 0.784 / 0.742 | 0.848 / 0.741 | 0.886 / 0.826 | 0.941 / 0.843, m 0.819 |
+| v2 scratch | 0.830 / 0.750 | 0.853 / 0.757 | 0.731 / 0.699 | 0.863 / 0.735 | 0.871 / 0.808 | 0.944 / 0.841, m 0.782 |
+| v3+aug two-stage | 0.855 / 0.795 | 0.835 / 0.787 | 0.779 / 0.734 | 0.913 / 0.828 | 0.891 / 0.832 | 0.920 / 0.821, m 0.753 |
+| **v3+aug scratch** | **0.861 / 0.803** | 0.848 / 0.789 | 0.797 / 0.745 | 0.919 / 0.855 | 0.880 / 0.823 | 0.917 / 0.824, m 0.751 |
+
+* For v3+aug the recipe barely matters; from scratch is marginally best on
+  new halls with a tighter hall-B spread (0.84-0.86). For v2 the two-stage
+  recipe is clearly better (Friday 0.731 -> 0.784).
+* Trade-off: v3+aug is +0.02-0.04 on new halls (mostly typing) and about
+  -0.02 F1 / -0.02 typed on the old 1 m gold hall in every run. A likely
+  cause is the gold calibration itself (its court quad covers a thin band and
+  reads a 14.7 m net span), which the court-relative channels depend on.
+
 ## Limits
 
 One 5-seed ensemble per cell; seed variance was not measured, so the en9
