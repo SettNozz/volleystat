@@ -45,6 +45,25 @@ DEFAULT_STRIDE = 120
 # ``between`` and ``rally_live`` may legitimately run longer than anything
 # observed, so their upper duration bound is dropped rather than guessed.
 UNBOUNDED = (0, 2)
+# Decoded events closer than this are one contact fired twice: keep the most
+# confident. 6 frames at 29.97 fps. Real consecutive contacts closer than that
+# are almost only attack->block pairs (docs/new_hall_generalization.md); at
+# 6 frames gold Khe4 typed macro F1 holds while hall-B F1 rises 0.764 -> 0.868.
+MERGE_SECONDS = 6 * 1001 / 30000
+
+
+def merge_near_duplicates(
+    events: Sequence[Mapping[str, Any]], window_frames: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Keep the most confident event of any group closer than ``window_frames``."""
+    if window_frames <= 0:
+        return [dict(event) for event in events], 0
+    kept: list[dict[str, Any]] = []
+    for event in sorted(events, key=lambda e: -float(e.get("confidence") or 0.0)):
+        if all(abs(int(event["frame"]) - int(k["frame"])) > window_frames for k in kept):
+            kept.append(dict(event))
+    kept.sort(key=lambda e: int(e["frame"]))
+    return kept, len(events) - len(kept)
 
 
 def window_starts(length: int, window: int, stride: int) -> list[int]:
@@ -177,7 +196,12 @@ class SpottedEvents:
 class ContactSpotter:
     """Loaded checkpoint, ready to run over a finished analysis."""
 
-    def __init__(self, payload: Mapping[str, Any], device: torch.device | None = None):
+    def __init__(
+        self, payload: Mapping[str, Any], device: torch.device | None = None,
+        merge_seconds: float = MERGE_SECONDS,
+    ):
+        """``merge_seconds`` <= 0 keeps every decoded event (no duplicate merge)."""
+        self.merge_seconds = float(merge_seconds)
         schema = payload.get("schema")
         if schema != SCHEMA:
             raise ValueError(
@@ -219,9 +243,12 @@ class ContactSpotter:
             self.members.append(model)
 
     @classmethod
-    def load(cls, path: str | Path, device: torch.device | None = None) -> "ContactSpotter":
+    def load(
+        cls, path: str | Path, device: torch.device | None = None,
+        merge_seconds: float = MERGE_SECONDS,
+    ) -> "ContactSpotter":
         payload = torch.load(str(path), map_location="cpu", weights_only=False)
-        return cls(payload, device=device)
+        return cls(payload, device=device, merge_seconds=merge_seconds)
 
     def probabilities(self, features: np.ndarray) -> np.ndarray:
         """Averaged member probabilities over already-built features."""
@@ -282,6 +309,10 @@ class ContactSpotter:
                 "source": "dense_contact_spotter",
             })
 
+        fps = float(annotations.get("fps") or 0.0)
+        merge_window = int(round(self.merge_seconds * fps)) if fps > 0 else 0
+        events, merged = merge_near_duplicates(events, merge_window)
+
         counts: dict[str, int] = {}
         for event in events:
             counts[event["type"]] = counts.get(event["type"], 0) + 1
@@ -299,6 +330,8 @@ class ContactSpotter:
                 "events": len(events),
                 "per_type": counts,
                 "dropped_self_inconsistent": inconsistent,
+                "merged_near_duplicates": merged,
+                "merge_window_frames": merge_window,
                 "warm_up_note": (
                     "contacts in non-game time are not removed here; the "
                     "model cannot tell warm-up from play. Use --match-config."

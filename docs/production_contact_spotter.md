@@ -65,6 +65,20 @@ The spotter runs after the clean FSM replay and after `pose_f` is rebuilt, over
 the same final ball coordinates and poses the exported annotations carry. It
 needs no labels, so it works on a video nobody has annotated.
 
+### Near-duplicate merge (since 2026-12-07)
+
+`ContactSpotter.run` keeps only the most confident of any decoded events closer
+than 0.2 s (6 frames at 29.97 fps; `MERGE_SECONDS`). Most false positives were
+one contact fired twice. Real consecutive human contacts that close are almost
+only attack->block pairs, so the window stays below them; 12 frames gained more
+on new halls but merged real blocks on gold. Measured
+(`docs/new_hall_generalization.md`): independent hall B, production spotter F1
+0.757 -> 0.862, typed 0.650 -> 0.756 (34 events merged); gold Khe4 fold models
+keep typed macro F1. Diagnostics report `merged_near_duplicates` and
+`merge_window_frames`; `ContactSpotter(..., merge_seconds=0)` turns it off.
+Saved results change only when re-analysed; a cache replay
+(`--require-model-cache`) reuses the cached contact probabilities.
+
 ## What it replaces, and what it does not
 
 | | |

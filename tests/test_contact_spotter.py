@@ -199,3 +199,28 @@ def test_training_windows_repeat_contact_bearing_windows():
     starts = [start for _, start in items]
     assert starts.count(100) == 3
     assert starts.count(0) == 1
+
+
+def test_near_duplicate_events_merge_to_the_most_confident():
+    from action_recognition.rally_spotting.contact_spotter import merge_near_duplicates
+    events = [
+        {"frame": 100, "type": "attack", "confidence": 0.9},
+        {"frame": 104, "type": "block", "confidence": 0.4},   # same contact fired twice
+        {"frame": 120, "type": "dig", "confidence": 0.7},     # a real next contact
+        {"frame": 126, "type": "dig", "confidence": 0.8},
+    ]
+    kept, merged = merge_near_duplicates(events, 6)
+    assert [(e["frame"], e["type"]) for e in kept] == [(100, "attack"), (126, "dig")]
+    assert merged == 2
+    assert merge_near_duplicates(events, 0) == (events, 0)
+
+
+def test_run_reports_the_merge_window_in_source_frames(tmp_path):
+    spotter = ContactSpotter.load(_checkpoint(tmp_path), device=torch.device("cpu"))
+    result = spotter.run(_annotations())
+    assert result.diagnostics["merge_window_frames"] == 6  # 29.97 fps analysis
+    frames = [event["frame"] for event in result.events]
+    assert all(b - a > 6 for a, b in zip(frames, frames[1:]))
+    (tmp_path / "off").mkdir()
+    off = ContactSpotter.load(_checkpoint(tmp_path / "off"), device=torch.device("cpu"), merge_seconds=0)
+    assert off.run(_annotations()).diagnostics["merge_window_frames"] == 0
