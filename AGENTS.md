@@ -530,6 +530,8 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   permits missing OSNet crops only. A near-side serve with no pose within 0.8
   body heights of the ball gets the roster ID that appears after the serve
   (`offframe_server_visibility_v1`, `docs/contact_author_offframe_server_20261208.md`).
+  Other team below near posterior `NEAR_SIDE_THRESHOLD = 0.45` (user decision 2026-12-08,
+  `docs/contact_author_side_methods_20261208.md`).
   Human attribution reviews append to
   `<stem>_player_contact_reviews.jsonl`, bound to SHA256 of both analysis
   files. Method `..._soft_hgb_v2`: automatic roster plus up to 12 identity-pass

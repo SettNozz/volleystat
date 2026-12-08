@@ -94,6 +94,25 @@ def test_hard_guards_stop_borrowing_another_stable_roster_players_touch(model):
     assert model.predict_features(features, [{"frame": 10, "type": "set", "video_id": "unseen"}], guards=True)[0]["label"] is None
 
 
+def test_near_side_threshold_is_045(tmp_path):
+    def labelled(p_near):
+        manifest = {"schema": "contact_author_expanded_candidate_v2", "selected_stage": "authors_all_sides",
+            "selected_method": "expanded_soft_hgb", "source_videos": ["training"],
+            "feature_views": {"all_sides": {"soft_columns": ["x"], "global_columns": ["g"]}}}
+        path = tmp_path/f"model_{p_near}.joblib"
+        joblib.dump({"manifest": manifest, "heads": {"all_sides/hgb_soft": [ProbabilityHead() for _ in range(3)]},
+            "team_models": [ProbabilityHead(p_near) for _ in range(3)], "transitions": {}}, path)
+        model = runtime.ContactAuthorModel(path, expected_sha256=runtime.sha(path))
+        features = {"columns": ["x"], "global_columns": ["g"], "global_features": np.ones((1, 1)),
+            "candidate_features": [np.array([[.9], [.1], [.04]])], "options": ["P1", "P2", "other_team"],
+            "evidence": [{"P1": {"frame": 10, "distance_body_heights": .1}}]}
+        contacts = [{"frame": 10, "type": "dig", "video_id": "unseen"}]
+        return model.predict_features(features, contacts)[0]["label"]
+    assert runtime.NEAR_SIDE_THRESHOLD == pytest.approx(.45)
+    assert labelled(.47) == "P1"
+    assert labelled(.43) == "other_team"
+
+
 def test_hard_guards_abstain_on_missing_ball_or_unconfirmed_replacement(model):
     features = {"columns": ["x"], "global_columns": ["g"], "global_features": np.ones((1, 1)),
         "candidate_features": [np.array([[.9], [.1], [.04]])], "options": ["P1", "P2", "other_team"],

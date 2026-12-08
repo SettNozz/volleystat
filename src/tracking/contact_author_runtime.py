@@ -22,6 +22,11 @@ MODEL_SHA256 = "4fd55ffaea4a7280a1a87bb358c303fcfeb7a364bed92324389fe018dbf96091
 MAX_CONTACT_DISTANCE = .35
 # Near-side serve with no pose within this many body heights of the ball: the
 # server stands outside the frame (e.g. behind a near end line below the image).
+# Team-HMM near posterior below this means the other team touched the ball.
+# 0.45 since 2026-12-08 (user decision): chosen leave-one-source-out on 15 sources
+# (0.44-0.46 in every fold); near players sent to the other team 46 -> 30 of 880,
+# far contacts given to a near player 48 -> 58 of 834. docs/contact_author_side_methods_20261208.md
+NEAR_SIDE_THRESHOLD = .45
 OFFFRAME_SERVE_DISTANCE = .8
 OFFFRAME_SERVE_METHOD = "offframe_server_visibility_v1"
 
@@ -66,7 +71,7 @@ def apply_offframe_server(predictions, features, visibility):
     """
     for i, prediction in enumerate(predictions):
         gains = visibility.get(i)
-        if not gains or prediction["near_side_score"] < .5:
+        if not gains or prediction["near_side_score"] < NEAR_SIDE_THRESHOLD:
             continue
         distances = [a.get("distance_body_heights") for a in features["evidence"][i].values()]
         nearest = min((d for d in distances if d is not None and np.isfinite(d)), default=np.inf)
@@ -329,7 +334,7 @@ class ContactAuthorModel:
         for i, x in enumerate(features["candidate_features"]):
             scores = np.mean([m.predict_proba(x)[:, 1] for m in self.bundle["heads"]["all_sides/hgb_soft"]], axis=0)
             person = int(np.argmax(scores[:-1])); pid = features["options"][person]
-            label = "other_team" if posterior[i] < .5 else pid
+            label = "other_team" if posterior[i] < NEAR_SIDE_THRESHOLD else pid
             # Review hint only: the former hard eligibility reason for the top person.
             runs = (on_court or {}).get(pid)
             actor = features["evidence"][i].get(pid) or {}
@@ -378,7 +383,7 @@ class ContactAuthorModel:
                     eligible[k] = -np.inf
                     rejected[pid] = "observed_roster_conflict"
             person = int(np.argmax(eligible))
-            label = "other_team" if posterior[i] < .5 else (
+            label = "other_team" if posterior[i] < NEAR_SIDE_THRESHOLD else (
                 features["options"][person] if np.isfinite(eligible[person]) else None)
             if label and label != "other_team" and label != original_label:
                 support = features["evidence"][i][label].get("roster_support") or {}
@@ -448,6 +453,7 @@ class ContactAuthorModel:
                 "parameters": {"future_frames": True, "window_frames": 15, "stride": 3,
                     "max_body_distance": MAX_CONTACT_DISTANCE, "roster_constraint": "continuous_observed_roster_v1",
                     "hard_guards": bool(guards), "roster_gallery": references.get("gallery"),
+                    "near_side_threshold": NEAR_SIDE_THRESHOLD,
                     "offframe_server": {"method": OFFFRAME_SERVE_METHOD, "min_body_distance": OFFFRAME_SERVE_DISTANCE,
                         "now_frames": 15, "after_seconds": [1., 10.]}},
                 "attribution": {"status": "completed", "model_sha256": self.sha256, "model_path": str(self.path.resolve()),

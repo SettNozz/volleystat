@@ -111,6 +111,14 @@ Off-frame server (`offframe_server_visibility_v1`, 2026-12-08):
 - Measured result: see
   [the off-frame server check](contact_author_offframe_server_20261208.md).
 
+Near-side threshold (2026-12-08): a contact goes to the other team when the
+team-HMM near posterior is below `NEAR_SIDE_THRESHOLD = 0.45` (was 0.5).
+- The threshold was chosen leave one source out on 15 labelled sources.
+- Near players sent to the other team: 46 -> 30. Far contacts given to a near
+  player: 48 -> 58. Total side errors are unchanged.
+- Reports record it in `parameters.near_side_threshold`. See
+  [side methods](contact_author_side_methods_20261208.md).
+
 Both sides compete against identity photos; weak saved pose-side assignments
 cannot eliminate a confirmed near-side person. The runtime reproduces the winning
 experiment's +/-15-frame, stride-three observed-pose features, clean local-track

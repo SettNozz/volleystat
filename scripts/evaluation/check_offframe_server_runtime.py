@@ -47,7 +47,9 @@ def evaluate(model, item, annotations, naming, guards):
     out = Counter(); changes = []
     for c, truth, b, r in zip(item["contacts"], item["truth"], base, rule):
         if truth["author"]["decision"] != "player":
+            out["far"] += 1; out["far_to_near"] += r["label"] not in {"other_team", None}
             continue
+        out["near_to_other"] += r["label"] == "other_team"
         target = truth["author"]["player_id"]
         ok_b = naming.get(b["label"]) == target; ok_r = naming.get(r["label"]) == target
         out["named"] += 1; out["base"] += ok_b; out["rule"] += ok_r
@@ -64,7 +66,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, required=True, help="Main checkout (models/, results/)")
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--heldout", type=Path, action="append", default=[],
+                   help="Extra held-out features.pkl whose items record annotations_path (repeatable)")
+    p.add_argument("--no-dev", action="store_true", help="Skip the in-sample development sources")
+    p.add_argument("--no-default-heldout", action="store_true", help="Skip en9 set 1 + BavUA")
+    p.add_argument("--near-threshold", type=float, default=runtime.NEAR_SIDE_THRESHOLD,
+                   help="Experiment: team-HMM near posterior threshold (runtime default 0.5)")
     args = p.parse_args()
+    runtime.NEAR_SIDE_THRESHOLD = args.near_threshold
     if args.output.exists():
         raise SystemExit("Choose a fresh output directory")
     model = runtime.ContactAuthorModel(args.root / "models/contact_author/expanded_20261106_v1/model.joblib")
@@ -73,12 +82,15 @@ def main():
     held_paths = {"en9RD3w5Kw8_set_1": out_dir / "en9_set1/identity/en9RD3w5Kw8_set_1_review_30fps_annotations.json",
                   "bavua_saturday_GX010428": out_dir / "bavua_GX010428/identity/GX010428_superview_linear_2997fps_annotations.json"}
     sources = []
-    with held.open("rb") as stream:
-        for vid, item in pickle.load(stream).items():
-            sources.append(("heldout", vid, item, held_paths[vid], {**{k: k for k in item["mapping"]}, **item["mapping"]}))
+    for path in ([] if args.no_default_heldout else [held]) + args.heldout:
+        with path.open("rb") as stream:
+            for vid, item in pickle.load(stream).items():
+                annotations = item.get("annotations_path") or held_paths[vid]
+                sources.append(("heldout", vid, item, annotations,
+                                {**{k: k for k in item["mapping"]}, **item["mapping"]}))
     methods = args.root / "results/contact_author_methods_20261114_v1"
     rows = json.loads((methods / "rows/auto_gallery__lovo__raw_hgb.json").read_bytes())
-    for path in sorted((methods / "features").glob("*.pkl")):
+    for path in ([] if args.no_dev else sorted((methods / "features").glob("*.pkl"))):
         with path.open("rb") as stream:
             item = pickle.load(stream)
         vid = item["video_id"]
