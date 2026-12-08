@@ -286,6 +286,7 @@ def _run_analysis(
             video_path=video_path,
             output_dir=str(output_dir),
         )
+        video_path = str(getattr(analyzer, 'analysis_video_path', video_path))
         jobs[job_id] = {
             "status": "done",
             "progress": 100,

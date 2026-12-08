@@ -37,6 +37,7 @@ Analysis runs locally and prioritizes accuracy over real-time speed. The pipelin
 
 ```text
 Video + court calibration
+  → prepare high-frame-rate video at 29.97 fps
   → ball detection and player poses
   → court filtering, roster identity and stable team membership
   → player limits, trajectory cleanup and final game logic
@@ -45,6 +46,10 @@ Video + court calibration
 ```
 
 ## Getting started
+
+Video analysis now prepares inputs above 30 fps at 30000/1001 fps before detection and temporal processing. NTSC 59.94 fps keeps every second frame, retaining elapsed time, native dimensions and audio. Preparation uses NVDEC/NVENC on compatible NVIDIA inputs; CPU encoding is the fallback. Files already at 30 fps or below are unchanged. Prepared videos are cached separately; set `VOLLEYSTAT_FPS_CACHE_DIR` or `--fps-cache-dir` to choose another drive. `--native-fps` retains the original cadence for controlled comparisons.
+
+For a previously analyzed 59.94 fps video, reuse final ball/pose observations with `python scripts/replay_video_fps.py --annotations <stem>_annotations.json --output <fresh-directory> --fps-cache-dir D:/videos_for_analysis_TM/fps30_video_cache`. This writes a separate 29.97 fps playback video and result, recomputes temporal features/FSM/events, and maps OSNet lookups back to original frame keys. It requires the original source, complete observations, court calibration, retained roster anchors and unchanged detector/sequence weights. Source labels/results stay untouched. Re-encoded playback bytes never receive fabricated raw detection-cache entries. See [frame-rate preparation](docs/frame_rate_preparation.md).
 
 ### 1. Prepare the environment
 

@@ -41,6 +41,8 @@ Primary outputs:
 
 Main pipeline:
 
+Video inputs above 30 fps are prepared at 30000/1001 fps before analysis; lower-rate inputs remain unchanged. `--native-fps` opts out; `--fps-cache-dir` / `VOLLEYSTAT_FPS_CACHE_DIR` selects derivative storage. Cached-observation FPS replay: `scripts/replay_video_fps.py --help`. Never relabel native source detections as inference on re-encoded playback bytes; retain source frame mapping. See `docs/frame_rate_preparation.md`.
+
 ```powershell
 python analyze_video.py --video "C:\path\game.webm" --output "results\game"
 python analyze_video.py --help
