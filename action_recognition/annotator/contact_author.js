@@ -5,10 +5,29 @@ function rectangle(start, end, width, height) {
   return [Math.max(0, Math.min(start[0], end[0])), Math.max(0, Math.min(start[1], end[1])),
     Math.min(width, Math.max(start[0], end[0])), Math.min(height, Math.max(start[1], end[1]))];
 }
+/* Zoom window centred on the saved ball (never on an author proposal). */
+function ballCentre(track, frame, half = 6, reach = 45) {
+  if (!track) return null;
+  const near = [];
+  for (let f = frame - half; f <= frame + half; f++) if (track[f]) near.push(track[f]);
+  if (near.length) return [near.reduce((s, p) => s + p[0], 0) / near.length, near.reduce((s, p) => s + p[1], 0) / near.length];
+  for (let d = half + 1; d <= reach; d++) {
+    if (track[frame - d]) return track[frame - d];
+    if (track[frame + d]) return track[frame + d];
+  }
+  return null;
+}
+function zoomTransform(centre, zoom, stageWidth, stageHeight, width, height) {
+  if (!centre || zoom <= 1) return null;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const tx = clamp(stageWidth / 2 - zoom * centre[0] * stageWidth / width, stageWidth - zoom * stageWidth, 0);
+  const ty = clamp(stageHeight / 2 - zoom * centre[1] * stageHeight / height, stageHeight - zoom * stageHeight, 0);
+  return [tx, ty];
+}
 function sourcePoint(event, bounds, width, height) {
   return [(event.clientX - bounds.left) * width / bounds.width, (event.clientY - bounds.top) * height / bounds.height];
 }
-if (typeof module !== "undefined") module.exports = {frameTime, rectangle, sourcePoint};
+if (typeof module !== "undefined") module.exports = {frameTime, rectangle, sourcePoint, ballCentre, zoomTransform};
 if (typeof document !== "undefined") boot();
 
 async function boot() {
@@ -22,6 +41,8 @@ async function boot() {
   let pendingDuplicate = null;
   let mode = "contacts", segments = [], movementIndex = 0, boxes = [], boxVersion = 0;
   let movementLoading = false, pendingMove = false;
+  const storage = typeof localStorage !== "undefined" ? localStorage : null;
+  let zoom = Number(storage?.getItem("authorZoom") || 3), ballTrack = null, zoomCentre = null, trackVersion = 0;
   const current = () => rows[index];
   const reviewedType = contact => state.event_reviews?.[contact.id]?.type || contact.type;
   const metadata = () => project.videos[videoId];
@@ -35,6 +56,28 @@ async function boot() {
     ({other_team:"Інша команда", unsure:"Не впевнений", not_contact:"Це не контакт"}[label.decision]);
   const movementLabels = {other:"Поза складом", unsure:"Не впевнений", false_positive:"Хибна детекція"};
   const error = message => { $("error").textContent = message || ""; };
+  function applyZoom(frame = videoId ? observedFrame() : null, smooth = false) {
+    const target = frame === null ? null : ballCentre(ballTrack, frame);
+    if (target) zoomCentre = smooth && zoomCentre ? [zoomCentre[0] + .35 * (target[0] - zoomCentre[0]), zoomCentre[1] + .35 * (target[1] - zoomCentre[1])] : target;
+    const stage = video.parentElement, m = videoId && metadata();
+    if (!stage || !video.style || !canvas.style) return;
+    const shift = m ? zoomTransform(zoomCentre, zoom, stage.clientWidth, stage.clientHeight, m.width, m.height) : null;
+    const value = shift ? "translate(" + shift[0] + "px, " + shift[1] + "px) scale(" + zoom + ")" : "";
+    video.style.transform = canvas.style.transform = value;
+    video.controls = !shift;
+  }
+  function setZoom(value) {
+    zoom = value; storage?.setItem("authorZoom", String(value)); if ($("zoom")) $("zoom").value = String(value); applyZoom();
+  }
+  async function loadBallTrack(id) {
+    const version = ++trackVersion; ballTrack = null; zoomCentre = null; applyZoom();
+    try {
+      if (typeof fetch === "undefined") return;
+      const response = await fetch("/api/ball/" + encodeURIComponent(id));
+      const data = await response.json();
+      if (version === trackVersion && response.ok) { ballTrack = data.track; applyZoom(); }
+    } catch (_) { /* Zoom is optional; the full frame stays visible. */ }
+  }
 
   async function json(url, options) {
     const controller = new AbortController(), deadline = setTimeout(() => controller.abort(), 15000);
@@ -121,7 +164,7 @@ async function boot() {
   }
   function seek(frame) {
     frame = Math.max(0, Math.min(metadata().num_frames - 1, Math.round(frame)));
-    video.pause(); stopAt = null; pendingFrame = frame; referenceFocus = []; paint();
+    video.pause(); stopAt = null; pendingFrame = frame; referenceFocus = []; paint(); applyZoom(frame);
     if (video.readyState >= 1 && !video.error) {
       video.currentTime = frameTime(frame, metadata().fps); pendingFrame = null;
     }
@@ -155,7 +198,7 @@ async function boot() {
     index = rows.findIndex(c => !state.labels[c.id]); if (index < 0) index = 0;
     canvas.width = metadata().width; canvas.height = metadata().height;
     const version = ++loadVersion;
-    video.src = "/video/" + encodeURIComponent(id);
+    video.src = "/video/" + encodeURIComponent(id); loadBallTrack(id);
     video.onloadedmetadata = () => { if (version === loadVersion) { video.currentTime = frameTime(pendingFrame ?? contactFrame(current()), metadata().fps); pendingFrame = null; } };
     $("seek").max = metadata().num_frames - 1;
     seek(contactFrame(current())); render();
@@ -505,15 +548,19 @@ async function boot() {
       if (mode === "movement" && segment()) seek(segment().end);
     }
     if (referenceFocus.length || (mode === "movement" && !video.requestVideoFrameCallback)) paint();
+    if (!video.paused) applyZoom(f, true);
   };
   video.onerror = () => error("Не вдалося відкрити відео. Перевірте доступність вихідного файлу.");
   video.onseeking = () => {
     if (crop) { box = null; drag = null; boxFrame = null; paint(); $("saveCrop").disabled = true; }
   };
   video.onplay = () => { if (crop) video.pause(); };
-  video.onseeked = () => paint();
+  video.onseeked = () => { paint(); applyZoom(); };
+  if ($("zoom")) { $("zoom").value = String(zoom); $("zoom").onchange = event => setZoom(Number(event.target.value)); }
+  if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", () => applyZoom());
   if (video.requestVideoFrameCallback) {
     const onFrame = (_, info) => {
+      if (videoId && !video.paused) applyZoom(Math.round(info.mediaTime * metadata().fps), true);
       if (mode === "movement" && videoId && !video.paused) {
         const frame = Math.round(info.mediaTime * metadata().fps);
         if (stopAt !== null && segment() && frame >= segment().end) seek(segment().end);
@@ -544,6 +591,7 @@ async function boot() {
     else if (markOutside || (!inMotion && key === "o")) assign("other_team");
     else if (markUnsure || key === "u") assign("unsure");
     else if (key === "n") assign("not_contact");
+    else if (event.code === "KeyZ" || key === "z") setZoom(zoom >= 4 ? 1 : zoom + 1);
     else if (key === "arrowleft") show(selectedIndex() - 1); else if (key === "arrowright") show(selectedIndex() + 1);
     else if (!inMotion && key === "a") seek(observedFrame() - 1); else if (!inMotion && key === "d") seek(observedFrame() + 1);
     else if (flagDetection) $("falsePositive").click();

@@ -44,6 +44,17 @@ def portrait_bytes(metadata,reference):
     return encoded.tobytes()
 
 
+def ball_track(annotations_path):
+    """Saved selected-ball centre per frame ([x, y] or None); no author information."""
+    annotations = json.loads(Path(annotations_path).read_bytes())
+    track = [None]*(max((r["f"] for r in annotations["frames"]),default=-1)+1)
+    for row in annotations["frames"]:
+        ball = None if row.get("ball_out_of_frame") else row.get("ball")
+        if ball and len(ball)>=2 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in ball[:2]):
+            track[row["f"]] = [round(float(ball[0]),1),round(float(ball[1]),1)]
+    return track
+
+
 def create_app(project_dir,verify_full=True):
     store = AnnotationStore(project_dir)
     store.initialize(); store.check_sources(full=verify_full)
@@ -85,6 +96,18 @@ def create_app(project_dir,verify_full=True):
         if video_id not in store.project["videos"]: raise ValueError("Unknown video")
         store.check_sources()
         return send_file(store.project["videos"][video_id]["video_source"]["path"],conditional=True)
+
+    tracks = {}
+
+    @app.get("/api/ball/<video_id>")
+    def ball(video_id):
+        """Zoom centre for the reviewer: the saved ball trajectory only."""
+        metadata = store.project["videos"].get(video_id)
+        if metadata is None: raise ValueError("Unknown video")
+        source = metadata.get("annotations_source") or {}
+        if not source.get("path"): return jsonify(track=None)
+        if video_id not in tracks: tracks[video_id] = ball_track(source["path"])
+        return jsonify(track=tracks[video_id])
 
     @app.get("/portrait/<video_id>/<player_id>/<int:view>")
     def portrait(video_id,player_id,view):
