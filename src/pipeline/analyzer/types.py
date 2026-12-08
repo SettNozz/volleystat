@@ -107,6 +107,8 @@ class GameStats:
     player_identity: Dict[str, Any] = field(default_factory=dict)
     player_contacts: Dict[str, Any] = field(default_factory=dict)
     model_cache: Dict[str, Any] = field(default_factory=dict)
+    frame_rate_preprocessing: Dict[str, Any] = field(default_factory=dict)
+    source_frame_mapping: Dict[str, Any] = field(default_factory=dict)
     # Per-frame data for HTML viewer overlay (ball pos, players, FSM state)
     frame_annotations: List[Dict] = field(default_factory=list)
     # Trajectory-only contact/attack candidates aggregated into court zones.
@@ -146,6 +148,8 @@ class GameStats:
             "player_identity": self.player_identity,
             "player_contacts": self.player_contacts,
             "model_cache": self.model_cache,
+            "frame_rate_preprocessing": self.frame_rate_preprocessing,
+            "source_frame_mapping": self.source_frame_mapping,
             "attack_heatmap": self.attack_heatmap,
             "ball_reconstruction": self.ball_reconstruction,
             "ball_smoothing": self.ball_smoothing,

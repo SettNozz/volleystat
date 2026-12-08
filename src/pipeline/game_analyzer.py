@@ -133,6 +133,8 @@ class GameAnalyzer(
         contact_author_model: Optional[str] = None,
         contact_author_roster: Optional[str] = None,
         enable_contact_side: bool = True,
+        normalize_fps: bool = True,
+        fps_cache_dir: Optional[str] = None,
     ):
         """
         Args:
@@ -202,6 +204,8 @@ class GameAnalyzer(
         self.contact_author_model = contact_author_model
         self.contact_author_roster = contact_author_roster
         self.enable_contact_side = bool(enable_contact_side)
+        self.normalize_fps = bool(normalize_fps)
+        self.fps_cache_dir = fps_cache_dir
         self._model_cache = None
         self._ball_specs = {}
         self._pose_spec = None
@@ -817,6 +821,13 @@ class GameAnalyzer(
         # run. A box size stays only on the observations it was measured on.
         drop_unobserved_ball_sizes(stats.frame_annotations)
 
+        return self._run_temporal_passes(stats, fps)
+
+    def _run_temporal_passes(self, stats: GameStats, fps: float) -> GameStats:
+        """Replay time-dependent stages over already accepted ball/pose observations."""
+        self._current_fps = float(fps or 30.0)
+        projector = self._get_projector()
+
         # The inline FSM above has to run on raw per-frame detections, because
         # the annotated video needs a state to draw while the frame is in hand.
         # Outlier rejection only becomes possible once the whole trajectory is
@@ -929,6 +940,22 @@ class GameAnalyzer(
         cap = cv2.VideoCapture(str(vp))
         if not cap.isOpened():
             raise RuntimeError(f"Cannot open video: {vp}")
+
+        from src.video.frame_rate import prepare_video_fps, needs_normalization
+        fps_preparation = {}
+        if getattr(self, 'normalize_fps', False) and needs_normalization(cap.get(cv2.CAP_PROP_FPS) or 30.0):
+            cap.release()
+            vp, fps_preparation = prepare_video_fps(
+                vp, directory=getattr(self, 'fps_cache_dir', None),
+                progress=lambda update: self._emit_progress(**update))
+            cap = cv2.VideoCapture(str(vp))
+            if not cap.isOpened():
+                raise RuntimeError(f"Cannot open prepared video: {vp}")
+        self.analysis_video_path = str(vp)
+        self._fps_preparation = fps_preparation
+        if fps_preparation:
+            (od / 'frame_rate_preprocessing.json').write_text(
+                json.dumps(fps_preparation, indent=2), encoding='utf-8')
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -1177,6 +1204,7 @@ class GameAnalyzer(
             )
         if getattr(self, '_model_cache', None) is not None:
             stats.model_cache = self._model_cache.summary()
+        stats.frame_rate_preprocessing = getattr(self, '_fps_preparation', {})
         out_path = output_dir / f"{stem}_stats.json"
         with open(out_path, "w") as f:
             json.dump(stats.to_dict(), f, indent=2, default=str)
@@ -1196,6 +1224,8 @@ class GameAnalyzer(
             "fps": stats.fps,
             "video": stats.video_name,
             "original_video_path": original_video_path,
+            "frame_rate_preprocessing": stats.frame_rate_preprocessing,
+            "source_frame_mapping": stats.source_frame_mapping,
             "frame_width": calib.frame_width if calib else 1280,
             "frame_height": calib.frame_height if calib else 720,
             "net_y": calib.net_y if calib else 370.0,

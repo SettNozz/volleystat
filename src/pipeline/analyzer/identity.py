@@ -218,7 +218,8 @@ class IdentityMixin:
         from src.tracking.contact_author_runtime import attribute_contacts
         payload = {"frames": stats.frame_annotations, "fps": stats.fps, "video": stats.video_name,
             "original_video_path": video, "frame_width": width, "frame_height": height,
-            "player_identity": stats.player_identity}
+            "player_identity": stats.player_identity,
+            "source_frame_mapping": stats.source_frame_mapping}
         stats.player_contacts = attribute_contacts(payload, stats.all_events,
             enabled=getattr(self, "enable_contact_author", False),
             model_path=getattr(self, "contact_author_model", None), roster=getattr(self, "contact_author_roster", None),

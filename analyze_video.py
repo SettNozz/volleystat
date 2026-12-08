@@ -81,6 +81,10 @@ def main():
                         help="Output directory (default: results/)")
     parser.add_argument('--model-cache-dir', metavar='DIR',
                         help='Persistent model-output cache (default data/inference_cache)')
+    parser.add_argument('--native-fps', action='store_true',
+                        help='Keep native frame rate instead of preparing a 29.97 fps analysis video')
+    parser.add_argument('--fps-cache-dir', metavar='DIR',
+                        help='Prepared 29.97 fps video cache (or VOLLEYSTAT_FPS_CACHE_DIR)')
     parser.add_argument('--require-model-cache', action='store_true',
                         help='Replay only: fail on missing model outputs instead of running inference')
 
@@ -303,6 +307,8 @@ def main():
         contact_author_roster=args.contact_author_roster,
         output_video=args.render_video,
         model_cache_dir=args.model_cache_dir,
+        normalize_fps=not args.native_fps,
+        fps_cache_dir=args.fps_cache_dir,
         require_model_cache=args.require_model_cache,
         skip_frames=args.skip_frames,
         net_y_override=args.net_y,

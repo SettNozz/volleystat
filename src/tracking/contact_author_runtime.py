@@ -400,7 +400,9 @@ class ContactAuthorModel:
         from src.models.inference_cache import ModelOutputCache, FrozenOSNet, collect_embeddings, osnet_feature_store, video_frames
         from src.models.player_reid_encoder import DEFAULT_ASSETS
         from src.tracking.player_contacts import CONTACT_TYPES, SCHEMA, summarize
-        video = Path(annotations.get("original_video_path") or "")
+        from src.models.frame_mapped_features import source_video, FrameMappedFeatures, mapped_images
+        video = source_video(annotations)
+        mapping = annotations.get("source_frame_mapping") or {}
         owned_cache = cache is None
         if cache is None:
             if not video.is_file(): raise FileNotFoundError("Original video is required for source-bound contact features")
@@ -422,15 +424,19 @@ class ContactAuthorModel:
             needed, requests, _ = crop_requests(annotations, contacts, references)
             assets = Path(assets or DEFAULT_ASSETS)
             encoder = FrozenOSNet(assets, device=device)
-            store = NewlineCompatibleFeatures(osnet_feature_store(cache, assets, assets/"osnet_msmt17.pth",
-                annotations["frame_width"], annotations["frame_height"]))
+            store = osnet_feature_store(cache, assets, assets/"osnet_msmt17.pth",
+                annotations["frame_width"], annotations["frame_height"])
+            if mapping:
+                store = FrameMappedFeatures(store, mapping)
+            store = NewlineCompatibleFeatures(store)
             missing = sum(store.get(f, p["bb"]) is None for f, players in requests.items() for p in players)
             print(f"Contact authors: {len(contacts)} contacts; {missing} missing OSNet crops; no detector replay", flush=True)
             if missing and (require_cache or cache.require):
                 from src.models.inference_cache import CacheMiss
                 raise CacheMiss(f"Contact authors require {missing} missing OSNet crop embeddings")
             vectors = collect_embeddings([{"f": f, "players": p} for f, p in sorted(requests.items())],
-                images or (lambda wanted: video_frames(video, wanted)), encoder, store, batch_size=128)
+                images or (mapped_images(video, mapping) if mapping else lambda wanted: video_frames(video, wanted)),
+                encoder, store, batch_size=128)
             features = build_features(annotations, contacts, references, vectors, context_events=contacts)
             on_court = ((annotations.get("player_identity") or {}).get("substitutions") or {}).get("on_court")
             proposals = self.predict_features(features, contacts, on_court, guards=guards,
@@ -489,7 +495,8 @@ def attribute_contacts(annotations, events, *, enabled=True, model_path=None, ro
         return fallback("model_unavailable", error)
     owned = cache is None
     if owned:
-        video = Path(annotations.get("original_video_path") or "")
+        from src.models.frame_mapped_features import source_video
+        video = source_video(annotations)
         if not video.is_file(): return fallback("source_unavailable", "Original source video is unavailable")
         cache = ModelOutputCache(video, cache_dir or DEFAULT_CACHE, require_cache)
     try:
