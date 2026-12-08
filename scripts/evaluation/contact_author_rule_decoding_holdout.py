@@ -49,13 +49,19 @@ def source_items(project_dir, compare, scorer, root):
     project_dir = Path(project_dir)
     store = AnnotationStore(project_dir); state = store.load(); project = store.project
     other = json.loads((project_dir / "other_team_contacts.json").read_bytes())
+    # Optional: frames after a set change (teams swap sides) are out of scope; the
+    # near roster and the other_team truth no longer hold there.
+    scope_path = project_dir / "evaluation_scope.json"
+    scope = json.loads(scope_path.read_bytes())["videos"] if scope_path.exists() else {}
     assets = root / "models/player_reid/osnet_msmt17_v1"
     items = {}
     for vid, meta in project["videos"].items():
         labels = state["labels"]
+        end = scope.get(vid, {}).get("end_frame_exclusive", float("inf"))
+        other = [c for c in other if c["video_id"] != vid or c["frame"] < end]
         near = []
         for c in project["contacts"]:
-            if c["video_id"] != vid:
+            if c["video_id"] != vid or c["frame"] >= end:
                 continue
             label = labels.get(c["id"])
             if not label or label["decision"] not in {"player", "other_team"}:
@@ -77,7 +83,8 @@ def source_items(project_dir, compare, scorer, root):
         rosters = {"auto": base, "auto_gallery": compare.gallery_roster(annotations, base),
                    "human_photos": {"schema": "contact_author_photo_roster_v1", "side": "b", "video_sha256": sha,
                                     **human, "label_source": "human", "verified": True}}
-        item = {"video_id": vid, "contacts": contacts, "truth": truth, "variants": {}, "fps": annotations["fps"]}
+        item = {"video_id": vid, "contacts": contacts, "truth": truth, "variants": {}, "fps": annotations["fps"],
+                "annotations_path": meta["annotations_source"]["path"]}
         for name, roster in rosters.items():
             vectors, captured = embed_any(compare, annotations, contacts, roster, cache, assets, video)
             features = compare.build_features(annotations, contacts, roster, vectors, context_events=contacts)
