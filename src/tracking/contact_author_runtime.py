@@ -20,6 +20,41 @@ ROOT = Path(__file__).resolve().parents[2]
 METHOD = "osnet_temporal_all_sides_soft_hgb_v1"
 MODEL_SHA256 = "4fd55ffaea4a7280a1a87bb358c303fcfeb7a364bed92324389fe018dbf96091"
 MAX_CONTACT_DISTANCE = .35
+# Near-side serve with no pose within this many body heights of the ball: the
+# server stands outside the frame (e.g. behind a near end line below the image).
+OFFFRAME_SERVE_DISTANCE = .8
+OFFFRAME_SERVE_METHOD = "offframe_server_visibility_v1"
+
+
+def serve_visibility(annotations, contacts, people, now_frames=15, after_seconds=(1., 10.)):
+    """Per serve: how much more often each roster ID is seen after it than at it.
+
+    A server outside the frame walks onto the court after serving, so the
+    roster member who is missing at the serve and present during the following
+    rally is the likely server. Uses saved identity IDs only; no labels.
+    """
+    frames = {row["f"]: row for row in annotations["frames"]}
+    fps = float(annotations["fps"]); wanted = set(people)
+
+    def share(first, last):
+        seen = Counter(); count = 0
+        for number in range(first, last + 1):
+            row = frames.get(number)
+            if row is None:
+                continue
+            count += 1
+            seen.update({pose.get("player_id") for pose in row.get("poses") or []} & wanted)
+        return {pid: seen[pid] / max(count, 1) for pid in people}
+
+    result = {}
+    for i, contact in enumerate(contacts):
+        if contact.get("type") != "serve":
+            continue
+        f = int(contact["frame"])
+        now = share(f - now_frames, f + now_frames)
+        after = share(f + round(after_seconds[0] * fps), f + round(after_seconds[1] * fps))
+        result[i] = {pid: after[pid] - now[pid] for pid in people}
+    return result
 
 
 def observed_roster_support(actor, contact_frame, observations, tracks):
@@ -190,9 +225,13 @@ class ContactAuthorModel:
                 or len(self.bundle["heads"]["all_sides/hgb_soft"]) != 3 or len(self.bundle["team_models"]) != 3):
             raise ValueError("Unsupported contact author checkpoint contract")
 
-    def predict_features(self, features, contacts, on_court=None):
+    def predict_features(self, features, contacts, on_court=None, serve_visibility=None):
         """``on_court`` (``player_id -> [[first, last], ...]``) excludes players
-        who were substituted off at the contact frame."""
+        who were substituted off at the contact frame.
+
+        ``serve_visibility`` (contact index -> ``{player_id: score}``, from
+        :func:`serve_visibility`) names the server of a near-side serve when no
+        pose is near the ball, i.e. the server is outside the frame."""
         from src.tracking.contact_author_person_ranker import chain_posterior
         expected = self.manifest["feature_views"]["all_sides"]
         if features["columns"] != expected["soft_columns"] or features["global_columns"] != expected["global_columns"]:
@@ -234,9 +273,22 @@ class ContactAuthorModel:
                 if support.get("player_id") != label:
                     rejected[label] = "replacement_identity_unconfirmed"
                     label = None
-            predictions.append({"label": label, "scores": scores.tolist(), "near_side_score": float(posterior[i]),
+            prediction = {"label": label, "scores": scores.tolist(), "near_side_score": float(posterior[i]),
                 "team_emission": float(emission[i]), "actor": features["evidence"][i].get(label),
-                "model_player_id": original_label, "eligibility_rejections": rejected})
+                "model_player_id": original_label, "eligibility_rejections": rejected}
+            visibility = (serve_visibility or {}).get(i)
+            if visibility and posterior[i] >= .5:
+                distances = [a.get("distance_body_heights") for a in features["evidence"][i].values()]
+                nearest = min((d for d in distances if d is not None and np.isfinite(d)), default=np.inf)
+                choices = {pid: v for pid, v in visibility.items() if rejected.get(pid) != "off_court"}
+                if nearest > OFFFRAME_SERVE_DISTANCE and choices:
+                    server = max(choices, key=choices.get)
+                    if choices[server] > 0:
+                        prediction.update(label=server, actor=None, serve_rule={
+                            "method": OFFFRAME_SERVE_METHOD, "nearest_pose_body_heights": float(nearest),
+                            "visibility_gain": {pid: round(float(v), 4) for pid, v in choices.items()},
+                            "replaced_label": label})
+            predictions.append(prediction)
         return predictions
 
     def attribute(self, annotations, events, *, roster=None, cache=None, assets=None, device="auto", require_cache=False, images=None):
@@ -276,7 +328,8 @@ class ContactAuthorModel:
                 images or (lambda wanted: video_frames(video, wanted)), encoder, store, batch_size=128)
             features = build_features(annotations, contacts, references, vectors, context_events=contacts)
             on_court = ((annotations.get("player_identity") or {}).get("substitutions") or {}).get("on_court")
-            proposals = self.predict_features(features, contacts, on_court)
+            proposals = self.predict_features(features, contacts, on_court,
+                serve_visibility(annotations, contacts, features["options"][:-1]))
             rows = []
             for contact, proposal in zip(contacts, proposals):
                 event = events[contact["event_index"]]; pid = proposal["label"]; actor = proposal.pop("actor")
@@ -287,13 +340,15 @@ class ContactAuthorModel:
                     "event_source": event.get("source"), "event_confidence": event.get("confidence"),
                     "player_id": None if pid == "other_team" else pid,
                     "status": "other_side" if pid == "other_team" else "assigned" if pid else "unresolved",
-                    "reason": METHOD if pid else "no_supported_contact_actor", "label_source": "derived", "verified": False, "score_calibrated": False,
+                    "reason": (proposal.get("serve_rule") or {}).get("method") or (METHOD if pid else "no_supported_contact_actor"), "label_source": "derived", "verified": False, "score_calibrated": False,
                     "candidates": [actor] if actor else [], "contact_frame": actor["frame"] if actor else contact["frame"],
                     "contact_time": (actor["frame"] if actor else contact["frame"])/annotations["fps"], **proposal})
             return summarize({"schema": SCHEMA, "method": METHOD, "side": "b", "label_source": "derived", "verified": False,
                 "roster_ids": features["options"][:-1], "contacts": rows,
                 "parameters": {"future_frames": True, "window_frames": 15, "stride": 3,
-                    "max_body_distance": MAX_CONTACT_DISTANCE, "roster_constraint": "continuous_observed_roster_v1"},
+                    "max_body_distance": MAX_CONTACT_DISTANCE, "roster_constraint": "continuous_observed_roster_v1",
+                    "offframe_server": {"method": OFFFRAME_SERVE_METHOD, "min_body_distance": OFFFRAME_SERVE_DISTANCE,
+                        "now_frames": 15, "after_seconds": [1., 10.]}},
                 "attribution": {"status": "completed", "model_sha256": self.sha256, "model_path": str(self.path.resolve()),
                     "training_sources": self.manifest["source_videos"], "roster_label_source": references.get("label_source", "unknown"),
                     "roster_verified": references.get("verified", False), "missing_osnet_crops": missing,

@@ -501,7 +501,10 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   installed by `scripts/models/promote_contact_author.py install`).
   `--no-contact-author` (CLI) / `--legacy` (replay) restore the old heuristic.
   `scripts/apply_player_contacts.py` replays cache-only; `--capture-missing-reid`
-  permits missing OSNet crops only. Human attribution reviews append to
+  permits missing OSNet crops only. A near-side serve with no pose within 0.8
+  body heights of the ball gets the roster ID that appears after the serve
+  (`offframe_server_visibility_v1`, `docs/contact_author_offframe_server_20261208.md`).
+  Human attribution reviews append to
   `<stem>_player_contact_reviews.jsonl`, bound to SHA256 of both analysis
   files. No measured attribution score exists for automatic rosters. See
   `docs/contact_author_production.md`, `docs/player_contacts.md`.
