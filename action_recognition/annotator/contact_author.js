@@ -17,11 +17,13 @@ function ballCentre(track, frame, half = 6, reach = 45) {
   }
   return null;
 }
-function zoomTransform(centre, zoom, stageWidth, stageHeight, width, height) {
+/* The ball sits near the top edge (``anchor`` of the stage height) so the
+   player under it, who makes the contact, fills the zoomed view. */
+function zoomTransform(centre, zoom, stageWidth, stageHeight, width, height, anchor = 0.15) {
   if (!centre || zoom <= 1) return null;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const tx = clamp(stageWidth / 2 - zoom * centre[0] * stageWidth / width, stageWidth - zoom * stageWidth, 0);
-  const ty = clamp(stageHeight / 2 - zoom * centre[1] * stageHeight / height, stageHeight - zoom * stageHeight, 0);
+  const ty = clamp(anchor * stageHeight - zoom * centre[1] * stageHeight / height, stageHeight - zoom * stageHeight, 0);
   return [tx, ty];
 }
 function sourcePoint(event, bounds, width, height) {
