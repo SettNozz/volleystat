@@ -1,7 +1,7 @@
 """Check the off-frame server rule through the production runtime path.
 
-Runs ``ContactAuthorModel.predict_features`` (promoted final fit, production
-guards) on frozen feature pickles with and without ``serve_visibility`` and
+Runs ``ContactAuthorModel.predict_features`` (promoted final fit; default ranked
+mode and opt-in hard guards) on frozen feature pickles with and without ``serve_visibility`` and
 scores named near-side authors. Held-out: en9 set 1 + BavUA (never seen by the
 model). Development sources were in the final fit, so their numbers are
 in-sample and only show what the rule changes. Automatic IDs are named with
@@ -38,12 +38,12 @@ def consistent_naming(rows):
     return {preds[i]: truths[j] for i, j in zip(a, b)}
 
 
-def evaluate(model, item, annotations, naming):
+def evaluate(model, item, annotations, naming, guards):
     features = item["variants"]["auto_gallery"]["features"]
     on_court = ((annotations.get("player_identity") or {}).get("substitutions") or {}).get("on_court")
     visibility = runtime.serve_visibility(annotations, item["contacts"], features["options"][:-1])
-    base = model.predict_features(features, item["contacts"], on_court)
-    rule = model.predict_features(features, item["contacts"], on_court, visibility)
+    base = model.predict_features(features, item["contacts"], on_court, guards=guards)
+    rule = model.predict_features(features, item["contacts"], on_court, guards=guards, serve_visibility=visibility)
     out = Counter(); changes = []
     for c, truth, b, r in zip(item["contacts"], item["truth"], base, rule):
         if truth["author"]["decision"] != "player":
@@ -89,14 +89,15 @@ def main():
     report = {"rule": runtime.OFFFRAME_SERVE_METHOD, "sources": {}, "totals": {}}
     for split, vid, item, path, naming in sources:
         annotations = json.loads(Path(path).read_bytes())
-        counts, changes = evaluate(model, item, annotations, naming)
-        report["sources"][vid] = {"split": split, **counts, "changes": changes}
-        report["totals"].setdefault(split, Counter()).update(counts)
-        print(f"{split:13} {vid[:12]:12} named {counts['named']:3d} base {counts['base']:3d} rule {counts['rule']:3d} "
-              f"serves {counts['serve_base']}->{counts['serve_rule']}/{counts['serves']} fired {counts['fired']} ok {counts['fired_ok']}",
-              flush=True)
-        for change in changes:
-            print("    ", change, flush=True)
+        for mode, guards in (("ranked", False), ("guards", True)):
+            counts, changes = evaluate(model, item, annotations, naming, guards)
+            report["sources"][f"{mode}/{vid}"] = {"split": split, **counts, "changes": changes}
+            report["totals"].setdefault(f"{mode}/{split}", Counter()).update(counts)
+            print(f"{mode:6} {split:13} {vid[:12]:12} named {counts['named']:3d} base {counts['base']:3d} "
+                  f"rule {counts['rule']:3d} serves {counts['serve_base']}->{counts['serve_rule']}/{counts['serves']} "
+                  f"fired {counts['fired']} ok {counts['fired_ok']}", flush=True)
+            for change in changes:
+                print("    ", change, flush=True)
     for split, counts in report["totals"].items():
         print(f"TOTAL {split}: {dict(counts)}")
     (args.output / "report.json").write_text(json.dumps(report, indent=2, default=dict))

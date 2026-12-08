@@ -1,5 +1,10 @@
 # Promoted contact-author model — 2026-11-07
 
+> 2026-11-14: the runtime default changed (method `osnet_temporal_all_sides_soft_hgb_v2`,
+> same checkpoint): identity-pass gallery views and no hard eligibility rules.
+> The runtime-eligibility rules below are opt-in (`--hard-guards`). See the
+> [method comparison](contact_author_method_comparison_20261114.md).
+
 The default author of a saved contact is now predicted by the expanded
 **all-side temporal OSNet + soft HistGradientBoosting** model. Event detection
 and event-type checkpoints are unchanged. The logical model `contact_author`
@@ -98,8 +103,9 @@ Off-frame server (`offframe_server_visibility_v1`, 2026-12-08):
 - What it does: names the on-court roster member whose saved-ID visibility rises
   most from the serve (±15 frames) to the next 1–10 s. The server walks onto the
   court after serving.
-- Limits: it never overrides `other_team` or a benched player, and it needs a
-  positive visibility gain.
+- Limits: it never overrides `other_team`, never picks a player that
+  `--hard-guards` rejected as off court, and needs a positive visibility gain.
+  It runs after both the default ranked decoding and `--hard-guards`.
 - Report fields: the row keeps `reason`, `serve_rule` (nearest distance,
   per-person gain) and `replaced_label`.
 - Measured result: see

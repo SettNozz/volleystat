@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 import json
 
@@ -18,6 +19,14 @@ def _results_page_source() -> str:
 
 
 class TestViewerUploadWorkflow(unittest.TestCase):
+    def setUp(self):
+        # Workflow tests use fake analyzers and must not contact production MLflow.
+        registry = patch.object(viewer, "resolve_model", return_value=SimpleNamespace(
+            path=Path(tempfile.gettempdir()) / "missing_test_contact_spotter.pt",
+        ))
+        registry.start()
+        self.addCleanup(registry.stop)
+
     def test_pages_link_the_brand_icon_and_root_favicon_is_served(self):
         with viewer.app.test_client() as client:
             page = client.get("/").get_data(as_text=True)
@@ -666,9 +675,9 @@ class TestViewerResultsLibrary(unittest.TestCase):
             checkpoint.write_bytes(b"checkpoint")
             with patch("src.pipeline.game_analyzer.GameAnalyzer", _Analyzer), \
                     patch.object(viewer, "RESULTS_DIR", Path(root)):
-                with patch.object(viewer, "CONTACT_SPOTTER_PATH", checkpoint):
+                with patch.object(viewer, "resolve_model", return_value=SimpleNamespace(path=checkpoint)):
                     viewer._run_analysis("spotter_on", str(Path(root) / "clip.mp4"), 0)
-                with patch.object(viewer, "CONTACT_SPOTTER_PATH", Path(root) / "missing.pt"):
+                with patch.object(viewer, "resolve_model", return_value=SimpleNamespace(path=Path(root) / "missing.pt")):
                     viewer._run_analysis("spotter_off", str(Path(root) / "clip.mp4"), 0)
 
         self.assertEqual(captured[0]["contact_spotter_path"], str(checkpoint))
@@ -676,6 +685,18 @@ class TestViewerResultsLibrary(unittest.TestCase):
         self.assertIsNone(captured[1]["contact_spotter_path"])
         self.assertEqual(viewer.jobs.pop("spotter_off")["status"], "done")
         viewer.jobs.pop("spotter_on", None)
+
+    def test_spotter_promotion_is_resolved_again_without_reimporting_viewer(self):
+        with tempfile.TemporaryDirectory() as root:
+            first, second = Path(root) / "old.pt", Path(root) / "new.pt"
+            first.write_bytes(b"old")
+            second.write_bytes(b"new")
+            with patch.object(viewer, "resolve_model", side_effect=[
+                SimpleNamespace(path=first), SimpleNamespace(path=second),
+            ]) as lookup:
+                self.assertEqual(viewer._contact_spotter_checkpoint(), str(first))
+                self.assertEqual(viewer._contact_spotter_checkpoint(), str(second))
+            self.assertEqual(lookup.call_count, 2)
 
     def test_frame_thumbnail_returns_the_requested_frame(self):
         import cv2

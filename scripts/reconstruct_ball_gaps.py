@@ -36,8 +36,11 @@ def _review_segments(
     def selected(frame: dict) -> bool:
         conservative_source = str(frame.get("ball_conservative_source") or "missing")
         aware_source = str(frame.get("ball_contact_aware_source") or "missing")
+        flight = frame.get("ball_source") == "reconstructed_flight"
         if selection == "differences":
-            return frame.get("ball_conservative") != frame.get("ball_contact_aware")
+            return flight or frame.get("ball_conservative") != frame.get("ball_contact_aware")
+        if selection == "flight":
+            return flight
         if selection == "short":
             return conservative_source == "interpolated_short"
         if selection == "conservative":
@@ -46,7 +49,7 @@ def _review_segments(
             return aware_source == "reconstructed_contact_aware"
         if selection == "occlusion":
             return aware_source == "reconstructed_occlusion"
-        return any(
+        return flight or any(
             source not in {"detected", "missing", "out_of_frame"}
             for source in (conservative_source, aware_source)
         )
@@ -122,6 +125,10 @@ def render_comparison_video(
     }
     radii = {"raw": 7, "conservative": 12, "contact_aware": 17}
     letters = {"raw": "R", "conservative": "C", "contact_aware": "A"}
+    if payload.get("ball_reconstruction", {}).get("active_mode") == "flight_aware":
+        colors["flight"] = (0, 210, 255)
+        radii["flight"] = 22
+        letters["flight"] = "F"
     trails = {name: deque(maxlen=35) for name in colors}
 
     def scaled_point(value: object) -> tuple[int, int] | None:
@@ -160,7 +167,7 @@ def render_comparison_video(
 
                 labels = []
                 for name, color in colors.items():
-                    key = "ball_raw" if name == "raw" else f"ball_{name}"
+                    key = "ball" if name == "flight" else "ball_raw" if name == "raw" else f"ball_{name}"
                     point = scaled_point(ann.get(key))
                     trails[name].append(point)
                     previous = None
@@ -183,15 +190,15 @@ def render_comparison_video(
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2,
                         )
 
-                cv2.rectangle(image, (0, 0), (width, 138), (0, 0, 0), -1)
+                cv2.rectangle(image, (0, 0), (width, 48 + 30 * len(labels)), (0, 0, 0), -1)
                 cv2.putText(
                     image,
                     f"{selection} {segment_index}/{len(segments)} | original frame {frame_index} | state {ann.get('state') or 'unknown'}",
                     (18, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2,
                 )
-                cv2.putText(image, labels[0], (18, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.65, colors["raw"], 2)
-                cv2.putText(image, labels[1], (18, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.65, colors["conservative"], 2)
-                cv2.putText(image, labels[2], (18, 122), cv2.FONT_HERSHEY_SIMPLEX, 0.65, colors["contact_aware"], 2)
+                for index, name in enumerate(colors):
+                    cv2.putText(image, labels[index], (18, 62 + 30 * index),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.65, colors[name], 2)
                 if ann.get("ball_out_of_frame"):
                     cv2.putText(
                         image, "BALL OUT OF FRAME", (width - 330, 42),
@@ -238,12 +245,12 @@ def contact_hints(payload: object, source_stem: str) -> Iterable[ContactHint]:
         )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--annotations", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument(
-        "--mode", choices=("conservative", "contact-aware", "compare"),
+        "--mode", choices=("conservative", "contact-aware", "flight-aware", "compare"),
         default="compare",
     )
     parser.add_argument(
@@ -267,14 +274,14 @@ def main() -> int:
     parser.add_argument(
         "--review-selection",
         choices=(
-            "differences", "all-reconstructed", "short", "conservative",
+            "differences", "all-reconstructed", "short", "conservative", "flight",
             "contact-aware", "occlusion", "full",
         ),
         default="differences",
     )
     parser.add_argument("--review-max-segments", type=int, default=0)
     parser.add_argument("--force", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     source = Path(args.annotations).resolve()
     output = Path(args.output).resolve()
@@ -302,7 +309,7 @@ def main() -> int:
     )
     summaries = reconstructor.apply(
         frames,
-        active_mode=active_mode,
+        active_mode="conservative" if active_mode == "flight_aware" else active_mode,
         contact_hints=hints,
         keep_variants=True,
     )
@@ -313,6 +320,13 @@ def main() -> int:
         "contact_hints": len(hints),
         "variants": {name: vars(summary) for name, summary in summaries.items()},
     }
+    if active_mode == "flight_aware":
+        from src.tracking.ball_flight_reconstructor import fill_supported_flights
+        payload["ball_reconstruction"]["flight_aware"] = fill_supported_flights(
+            frames, int(reconstructor.width), int(reconstructor.height), float(payload["fps"]),
+            net_top=payload.get("net_tape_top"), contact_frames=[hint.frame for hint in hints])
+        payload["ball_reconstruction"]["review_only"] = True
+        payload["ball_reconstruction"]["note"] = "Geometry review; saved events/features have not been rerun."
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
         json.dumps(payload, separators=(",", ":"), ensure_ascii=False),

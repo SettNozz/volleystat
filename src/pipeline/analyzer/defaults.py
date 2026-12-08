@@ -6,11 +6,12 @@ from pathlib import Path
 _ROOT = Path(__file__).parent.parent.parent.parent
 
 # The registry entry ball_detector decides the weights and imgsz; these are
-# only used when an entry carries no imgsz. best_fullframe fine-tuned at 1920
-# finds the ball on 0.967 of the 6_tiPcRYGcBtc window after the trajectory
-# solver, against 0.944 for best_fullframe at 1280 (results/ball_eval_20261108_v1).
-_BALL_MODEL = "models/ball_fullframe_ft1920_20261108_v1/weights/best.pt"
-_BALL_IMGSZ = 1920
+# only used when an entry carries no imgsz. The current production adaptation
+# and its measured limits are documented in docs/new_hall_adaptation_round1.md.
+_BALL_MODEL = "models/new_hall_20261128_v1/ball_detector/best.pt"
+# Native 4K width: small far balls stay at their own pixel size
+# (docs/ball_native_resolution.md).
+_BALL_IMGSZ = 3840
 # Second opinion for the candidate cloud. curated8 sliced into tiles finds balls
 # the primary model misses (union recall 0.93 vs 0.72); the trajectory solver
 # sorts out which of the extra candidates are real. Costs a second forward pass

@@ -123,3 +123,11 @@ def test_leading_and_trailing_gaps_are_not_extrapolated():
     assert frames[1]["ball"] is None
     assert frames[3]["ball"] is None
     assert frames[4]["ball"] is None
+
+
+def test_explicit_out_of_frame_flags_survive_short_gap_reconstruction():
+    frames = [_ann(0, (100, 200)), _ann(1), _ann(2, (140, 200))]
+    frames[1]["ball_out_of_frame"] = True
+    summaries = BallGapReconstructor(1280, 720).apply(frames)
+    assert frames[1]["ball"] is None and frames[1]["ball_out_of_frame"] is True
+    assert all(summary.out_of_frame == 1 for summary in summaries.values())

@@ -124,7 +124,7 @@ def main():
                              "imgsz unless --ball-imgsz is given)")
     parser.add_argument("--ball-imgsz", type=int, default=None, metavar="N",
                         help="Ball YOLO input size (default: the ball_detector registry "
-                             "entry, 1920 for the current model; use 1280 with "
+                             "entry, 3840 for the current model; use 1280 with "
                              "models/best_fullframe). Part of the ball cache key")
     parser.add_argument("--pose-model", default=None, metavar="PATH",
                         help="Override pose estimation model path")
@@ -172,11 +172,12 @@ def main():
                              "ball trajectory globally after the video is read")
     parser.add_argument(
         "--ball-reconstruction",
-        choices=("off", "conservative", "contact-aware", "compare"),
+        choices=("off", "conservative", "contact-aware", "flight-aware", "compare"),
         default="off",
         help=(
             "Offline detector-gap reconstruction. compare stores both variants "
-            "and uses conservative as active output (default: off)"
+            "and uses conservative as active output; flight-aware also fits "
+            "supported airborne gaps up to 0.6 seconds (default: off)"
         ),
     )
     parser.add_argument(

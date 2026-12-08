@@ -37,16 +37,21 @@ plain argmax):
 - Thresholds 0.6–0.9 give the same result.
 
 Production path (`scripts/evaluation/check_offframe_server_runtime.py`,
-promoted final fit with guards; output
-`results/contact_author_offframe_server_20261208_v1/report.json`):
+promoted final fit; output
+`results/contact_author_offframe_server_20261208_v2/report.json`). The rule runs
+after either decoding mode:
 
-| Split | Named authors | Serves | Fired / correct |
-|---|---|---|---|
-| held-out en9 + BavUA | 113 → 116 / 140 | 10 → 13 / 16 | 3 / 3 |
-| dev (in-sample for the final fit) | 393 → 402 / 585 | 56 → 65 / 100 | 9 / 9 |
+| Mode | Split | Named authors | Serves | Fired / correct |
+|---|---|---|---|---|
+| ranked (default) | held-out en9 + BavUA | 119 → 122 / 140 | 11 → 14 / 16 | 3 / 3 |
+| ranked (default) | dev (in-sample for the final fit) | 507 → 507 / 585 | 93 → 93 / 100 | 9 / 9 |
+| `--hard-guards` | held-out en9 + BavUA | 113 → 116 / 140 | 10 → 13 / 16 | 3 / 3 |
+| `--hard-guards` | dev (in-sample) | 393 → 402 / 585 | 56 → 65 / 100 | 9 / 9 |
 
-Every firing replaced an abstention (`label: null` from the 0.35 body-height
-guard), never an existing answer.
+- Ranked mode: the rule replaced three wrong held-out answers (a player at the
+  net) and agreed with the model on all nine dev firings.
+- Guarded mode: every firing filled an abstention (`label: null` from the 0.35
+  body-height guard).
 
 Caveats:
 
@@ -56,6 +61,3 @@ Caveats:
 
 Not fixed: substitutes missing from the roster (en9, Khe4, TcUru P7) and the
 X6J P1 ↔ P13 gallery confusion.
-
-The production guards leave many serves unresolved: dev serves are 56/100
-with guards against 91/100 for plain argmax.

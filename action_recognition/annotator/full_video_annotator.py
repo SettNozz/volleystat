@@ -116,6 +116,15 @@ def _utc_now() -> str:
 
 def _source_videos(manifest: Mapping[str, Any]) -> list[dict[str, Any]]:
     videos: dict[str, dict[str, Any]] = {}
+    for source in manifest.get("videos", []):
+        video_id = str(source["video_id"])
+        if video_id in videos:
+            raise ValueError(f"duplicate video_id {video_id!r}")
+        videos[video_id] = {
+            **source, "video_id": video_id, "name": str(source.get("name") or video_id),
+            "path": str(source["path"]), "fps": float(source["fps"]),
+            "legacy_contact_count": 0,
+        }
     for clip in manifest.get("clips", []):
         source_video = clip.get("source_video")
         if not source_video:
@@ -138,7 +147,7 @@ def _source_videos(manifest: Mapping[str, Any]) -> list[dict[str, Any]]:
 def build_project(manifest: Mapping[str, Any]) -> dict[str, Any]:
     videos = _source_videos(manifest)
     if not videos:
-        raise ValueError("manifest has no clips with source_video")
+        raise ValueError("manifest has no videos or clips with source_video")
     return {
         "schema_version": SCHEMA_VERSION,
         "created_at": _utc_now(),
@@ -263,6 +272,22 @@ def add_annotation():
     return jsonify({"ok": True, "annotation": annotation})
 
 
+@app.post("/api/review_status/<video_id>")
+def update_review_status(video_id: str):
+    try:
+        video = _video(video_id)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or payload.get("status") not in {"unreviewed", "in_progress", "complete"}:
+            raise ValueError("Choose unreviewed, in_progress or complete")
+        video["review_status"] = payload["status"]
+        video["review_status_updated_at"] = _utc_now()
+        video["review_status_source"] = "human"
+        _save()
+        return jsonify(ok=True, video=video)
+    except (TypeError, ValueError) as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+
+
 @app.delete("/api/annotations/<annotation_id>")
 def delete_annotation(annotation_id: str):
     annotations = STATE["project"]["annotations"]
@@ -362,6 +387,8 @@ video{width:100%;max-height:68vh;background:#000;border-radius:8px;display:block
   <span class="status">Events <b id="eventCount">0</b></span>
   <span class="status">Score from next serves: Near <b id="nearScore">0</b> · Far <b id="farScore">0</b></span>
   <span class="status save" id="saveState">autosaved</span>
+  <button id="reviewComplete" onclick="toggleReviewComplete()">Mark this video reviewed</button>
+  <span class="status" id="reviewStatus">unreviewed</span>
 </div>
 <div id="layout">
   <div class="panel">
@@ -415,6 +442,7 @@ video{width:100%;max-height:68vh;background:#000;border-radius:8px;display:block
 </div>
 <script>
 let P=null,currentVideo=null,team=null,pendingReception=null,pendingSegment=null,busy=false,undoPending=0,undoRunning=false;
+let resumeTime=0,lastBookmark=0,mediaReady=false;
 const v=document.getElementById('video');
 const colors={serve:'#b88cff',reception:'#4dd7c8',dig:'#39aa9e',set:'#70a5ff',attack:'#ff8b5c',block:'#ff6262',free_ball:'#76b7ff',other:'#aaa'};
 const phaseLabels={between_rallies:'Between rallies / serve setup',non_game:'Non-game',serve_flight:'Serve flight',rally_live:'Rally live',unlabeled:'Unlabeled'};
@@ -422,17 +450,25 @@ const phaseColors={between_rallies:'#26756ecc',non_game:'#895522cc',serve_flight
 const manualSegmentPhases=['between_rallies','non_game'];
 fetch('/api/project',{cache:'no-store'}).then(r=>r.json()).then(p=>{P=p;
   videoSelect.innerHTML=P.videos.map(x=>`<option value="${x.video_id}">${x.name}</option>`).join('');
-  changeVideo(P.videos[0].video_id);
+  const query=new URLSearchParams(location.search),requested=query.get('video');
+  const selected=P.videos.find(video=>video.video_id===requested)||P.videos[0];
+  videoSelect.value=selected.video_id;changeVideo(selected.video_id);
+  if(requested===selected.video_id&&query.has('frame')){const requestedFrame=Number(query.get('frame'));if(Number.isFinite(requestedFrame)&&requestedFrame>=0)resumeTime=requestedFrame/fps();}
 });
 function videoInfo(){return P.videos.find(x=>x.video_id===currentVideo)}
 function fps(){return Number(videoInfo().fps)||30}
+function canAnnotate(){return mediaReady&&!v.seeking&&v.readyState>=2;}
 function frame(){return Math.max(0,Math.round(v.currentTime*fps()))}
 function currentAnnotations(){return P.annotations.filter(x=>x.video_id===currentVideo).sort((a,b)=>a.frame-b.frame)}
 function currentSegments(){return P.segments.filter(x=>x.video_id===currentVideo).sort((a,b)=>a.start_frame-b.start_frame)}
-function changeVideo(id){currentVideo=id;pendingReception=null;pendingSegment=null;
+function bookmarkKey(){const info=videoInfo();return 'volleystat.full-video.position.'+currentVideo+'.'+(info.sha256||'legacy');}
+function rememberPosition(){if(!P||!currentVideo||!mediaReady||!Number.isFinite(v.currentTime))return;try{localStorage.setItem(bookmarkKey(),String(v.currentTime));}catch{}}
+function changeVideo(id){rememberPosition();mediaReady=false;currentVideo=id;pendingReception=null;pendingSegment=null;
+  try{resumeTime=Number(localStorage.getItem(bookmarkKey()))||0;}catch{resumeTime=0;}lastBookmark=0;
   document.getElementById('quality').style.display='none';setTeam(null);updateSegmentButtons();
   v.src='/video/'+encodeURIComponent(id);v.load();render();}
-function setTeam(side){team=side;document.getElementById('team_none').className=side===null?'none-button active none':'none-button';document.getElementById('team_b').className=side==='team_b'?'active near':'';document.getElementById('team_a').className=side==='team_a'?'active far':'';document.querySelectorAll('.events button').forEach(button=>button.disabled=side===null);updateContextRails()}
+async function toggleReviewComplete(){if(busy||!P||!currentVideo)return;const status=videoInfo().review_status==='complete'?'in_progress':'complete';setBusy(true);try{const response=await fetch('/api/review_status/'+encodeURIComponent(currentVideo),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});const data=await response.json();if(!response.ok)throw Error(data.error||'Cannot save review status');Object.assign(videoInfo(),data.video);render();}catch(error){alert(error.message);}finally{setBusy(false);}}
+function setTeam(side){team=side;document.getElementById('team_none').className=side===null?'none-button active none':'none-button';document.getElementById('team_b').className=side==='team_b'?'active near':'';document.getElementById('team_a').className=side==='team_a'?'active far':'';document.querySelectorAll('.events button').forEach(button=>button.disabled=side===null||!canAnnotate());updateContextRails()}
 function setBusy(value){busy=value;document.getElementById('saveState').textContent=value?'saving…':'autosaved';if(!value&&undoPending&&!undoRunning)queueMicrotask(drainUndo)}
 function togglePlay(){v.paused?v.play():v.pause()}
 function seek(seconds){v.currentTime=Math.max(0,Math.min(v.duration||Infinity,v.currentTime+seconds))}
@@ -440,11 +476,11 @@ function step(direction){v.pause();v.currentTime=Math.max(0,v.currentTime+direct
 function setSpeed(value){v.playbackRate=Number(value)}
 function stamp(){return{video_id:currentVideo,frame:frame(),team_side:team}}
 function requireTeam(){if(team!==null)return true;alert('Select Near or Far before adding a ball contact.');return false}
-async function addEvent(type,quality=null,captured=null){if(busy||(!captured&&!requireTeam()))return;setBusy(true);
+async function addEvent(type,quality=null,captured=null){if(!canAnnotate()||busy||(!captured&&!requireTeam()))return;setBusy(true);
   const body={...(captured||stamp()),event_type:type};if(quality)body.reception_quality=quality;
   const response=await fetch('/api/annotations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json();if(data.ok)P.annotations.push(data.annotation);else alert(data.error);setBusy(false);render();}
-function startReception(){if(!requireTeam())return;pendingReception=stamp();v.pause();document.getElementById('quality').style.display='block'}
+function startReception(){if(!canAnnotate()||!requireTeam())return;pendingReception=stamp();v.pause();document.getElementById('quality').style.display='block'}
 function finishReception(quality){const captured=pendingReception;pendingReception=null;document.getElementById('quality').style.display='none';addEvent('reception',quality,captured)}
 async function removeAnnotation(id){if(busy)return;setBusy(true);const r=await fetch('/api/annotations/'+id,{method:'DELETE'});if(r.ok)P.annotations=P.annotations.filter(x=>x.annotation_id!==id);setBusy(false);render()}
 async function removeSegment(id){if(busy)return;setBusy(true);const r=await fetch('/api/segments/'+id,{method:'DELETE'});if(r.ok)P.segments=P.segments.filter(x=>x.segment_id!==id);setBusy(false);render()}
@@ -459,7 +495,7 @@ async function drainUndo(){if(undoRunning||busy)return;undoRunning=true;
     if(r.ok){if(item.kind==='annotation')P.annotations=P.annotations.filter(x=>x.annotation_id!==item.id);else P.segments=P.segments.filter(x=>x.segment_id!==item.id)}
     setBusy(false);render();
   }undoRunning=false;setBusy(false)}
-function toggleSegment(matchPhase){if(pendingSegment===null){pendingSegment={match_phase:matchPhase,start_frame:frame()};setTeam(null);v.pause();updateSegmentButtons();return}if(pendingSegment.match_phase!==matchPhase){alert('Finish the active phase range before starting another one.');return}saveSegment()}
+function toggleSegment(matchPhase){if(!canAnnotate())return;if(pendingSegment===null){pendingSegment={match_phase:matchPhase,start_frame:frame()};setTeam(null);v.pause();updateSegmentButtons();return}if(pendingSegment.match_phase!==matchPhase){alert('Finish the active phase range before starting another one.');return}saveSegment()}
 async function saveSegment(){const start=pendingSegment.start_frame,end=frame(),matchPhase=pendingSegment.match_phase;if(end<start){alert('Move forward before finishing the range.');return}setBusy(true);
   const r=await fetch('/api/segments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({video_id:currentVideo,start_frame:start,end_frame:end,match_phase:matchPhase})});
   const data=await r.json();if(data.ok){P.segments.push(data.segment);pendingSegment=null}else alert(data.error);setBusy(false);updateSegmentButtons();render()}
@@ -477,7 +513,8 @@ function updateContextRails(){if(!P||!currentVideo||!v.videoWidth||!v.clientHeig
   const currentFrame=frame(),ctx=frameContext(currentFrame),phase=ctx.phase in phaseLabels?ctx.phase:'unlabeled';left.style.background=`linear-gradient(135deg,${phaseColors[phase]},#05070acc)`;leftRailMain.textContent=phaseLabels[phase];leftRailDetail.textContent=phase==='serve_flight'?'From serve contact to the first receiving contact':phase==='rally_live'?'Ball is live after the serve reception':'';
   const contact=ctx.contact;if(contact){const delta=currentFrame-contact.frame,position=delta===0?'Exact contact frame':delta<0?`${Math.abs(delta)} frame${Math.abs(delta)===1?'':'s'} before contact`:`${delta} frame${delta===1?'':'s'} after contact`;right.style.background=`linear-gradient(225deg,${colors[contact.event_type]||'#666'}cc,#05070acc)`;rightRailMain.textContent=P.event_presets[contact.event_type]?.label||contact.event_type;rightRailDetail.textContent=`${contact.team_side==='team_b'?'Near / camera':'Far / opponent'} · ${position}${contact.event_type==='reception'?' · '+contact.reception_quality:''}`;
   }else{right.style.background='linear-gradient(225deg,#242b35cc,#05070acc)';rightRailMain.textContent='No contact';rightRailDetail.textContent=team===null?'No team / no ball':`Selected: ${team==='team_b'?'Near / camera':'Far / opponent'}`;}}
-function render(){if(!P||!currentVideo)return;const anns=currentAnnotations(),segs=currentSegments(),duration=v.duration||0;
+function render(){if(!P||!currentVideo)return;const anns=currentAnnotations(),segs=currentSegments(),duration=v.duration||0,history=document.getElementById('history');
+  document.getElementById('reviewStatus').textContent=videoInfo().review_status||'unreviewed';document.getElementById('reviewComplete').textContent=videoInfo().review_status==='complete'?'Reopen review':'Mark this video reviewed';
   eventCount.textContent=anns.length;const sc=score();nearScore.textContent=sc.team_b;farScore.textContent=sc.team_a;
   const timeline=document.getElementById('timeline');timeline.querySelectorAll('.marker,.segment').forEach(x=>x.remove());
   if(duration){segs.forEach(s=>{const el=document.createElement('div');el.className='segment';el.style.left=(s.start_seconds/duration*100)+'%';el.style.width=((s.end_seconds-s.start_seconds)/duration*100)+'%';el.style.background=phaseColors[s.match_phase]||phaseColors.non_game;el.title=`${phaseLabels[s.match_phase]||s.match_phase} ${fmt(s.start_seconds)}–${fmt(s.end_seconds)}`;timeline.appendChild(el)});
@@ -485,7 +522,10 @@ function render(){if(!P||!currentVideo)return;const anns=currentAnnotations(),se
   const rows=[...anns.map(a=>({...a,kind:'event',sort:a.frame})),...segs.map(s=>({...s,kind:'segment',sort:s.start_frame}))].sort((a,b)=>b.sort-a.sort);
   history.innerHTML=rows.length?rows.map(x=>x.kind==='event'?`<div class="row" onclick="seekFrame(${x.frame})"><span>${fmt(x.time_seconds)}</span><span class="tag ${x.team_side==='team_b'?'near':'far'}">${x.team_side==='team_b'?'NEAR':'FAR'}</span><span>${P.event_presets[x.event_type]?.label||x.event_type}${x.event_type==='reception'?' · '+x.reception_quality:''}</span><button onclick="event.stopPropagation();removeAnnotation('${x.annotation_id}')">×</button></div>`:`<div class="row" onclick="seekFrame(${x.start_frame})"><span>${fmt(x.start_seconds)}</span><span class="tag">PHASE</span><span>${phaseLabels[x.match_phase]||x.match_phase} → ${fmt(x.end_seconds)}</span><button onclick="event.stopPropagation();removeSegment('${x.segment_id}')">×</button></div>`).join(''):'<div class="hint">No annotations yet. Mark ball contacts or no-contact phase ranges while watching the full video.</div>';updateContextRails();
 }
-v.addEventListener('loadedmetadata',render);v.addEventListener('durationchange',render);v.addEventListener('timeupdate',()=>{clock.textContent=`${fmt(v.currentTime)} · frame ${frame()}`;if(v.duration)playhead.style.left=(v.currentTime/v.duration*100)+'%';updateContextRails()});window.addEventListener('resize',updateContextRails);
+v.addEventListener('loadedmetadata',()=>{setTeam(null);if(resumeTime>0){v.currentTime=Math.min(resumeTime,Math.max(0,v.duration-.1));resumeTime=0;}render();});
+for(const name of ['loadeddata','seeked'])v.addEventListener(name,()=>{mediaReady=v.readyState>=2&&!v.seeking;setTeam(team);});
+for(const name of ['seeking','emptied','error'])v.addEventListener(name,()=>{mediaReady=false;setTeam(team);});
+v.addEventListener('durationchange',render);v.addEventListener('timeupdate',()=>{clock.textContent=`${fmt(v.currentTime)} · frame ${frame()}`;if(v.duration)playhead.style.left=(v.currentTime/v.duration*100)+'%';if(Math.abs(v.currentTime-lastBookmark)>=5){lastBookmark=v.currentTime;rememberPosition();}updateContextRails()});v.addEventListener('pause',rememberPosition);window.addEventListener('beforeunload',rememberPosition);window.addEventListener('resize',updateContextRails);
 document.addEventListener('keydown',e=>{if(e.target.matches('select,input'))return;const k=e.key.toLowerCase();
   if(k===' '){togglePlay()}else if(k==='arrowleft'){e.shiftKey?seek(-2):step(-1)}else if(k==='arrowright'){e.shiftKey?seek(2):step(1)}else if(k==='j'){seek(e.shiftKey?-10:-2)}else if(k==='l'){seek(e.shiftKey?10:2)}else if(k===','){step(-1)}else if(k==='.'){step(1)}else if(k==='n'){setTeam('team_b')}else if(k==='f'){setTeam('team_a')}else if(k==='s'){addEvent('serve')}else if(k==='r'){startReception()}else if(k==='d'){addEvent('dig')}else if(k==='e'){addEvent('set')}else if(k==='a'){addEvent('attack')}else if(k==='b'){addEvent('block')}else if(k==='g'){addEvent('free_ball')}else if(k==='o'){addEvent('other')}else if(k==='z'){undoLast()}else if(k==='escape'){pendingReception=null;quality.style.display='none'}else return;e.preventDefault()});
 </script></body></html>
@@ -510,7 +550,10 @@ def main() -> None:
     source_by_id = {video["video_id"]: video for video in _source_videos(manifest)}
     for video in project.get("videos", []):
         if video["video_id"] in source_by_id:
-            video.update(source_by_id[video["video_id"]])
+            updated = source_by_id[video["video_id"]]
+            if video.get("sha256") and video["sha256"] != updated.get("sha256"):
+                raise ValueError("Source video fingerprint changed; use a fresh annotation project")
+            video.update({key: value for key, value in updated.items() if not key.startswith("review_")})
     videos = {video["video_id"]: video for video in project["videos"]}
     STATE.clear()
     STATE.update(project=project, videos=videos, output=output)

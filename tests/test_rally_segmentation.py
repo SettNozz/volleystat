@@ -238,3 +238,36 @@ def test_analyzer_replaces_fsm_rallies_and_keeps_them():
     exported = stats.to_dict()
     assert exported["total_rallies"] == 1
     assert exported["rallies_fsm"] == [fsm_rally]
+
+
+def test_spotter_payload_carries_court_and_net_geometry():
+    """court_relative_v3 spotters build features from the calibration in the payload."""
+    from action_recognition.rally_spotting import court_features as cf
+
+    class _CapturingSpotter(_FakeSpotter):
+        def run(self, payload):
+            self.payload = payload
+            cf.build_court_features(payload)  # must not raise on the pipeline payload
+            return self.spotted
+
+    length = 50
+    spotted = SpottedEvents(events=[], phase_labels=np.full(length, BETWEEN), frame_numbers=np.arange(length),
+                            decode_status="ok", diagnostics={"per_type": {}},
+                            probabilities=np.tile(np.eye(dc.NUM_LABELS)[BETWEEN], (length, 1)))
+    stats = GameStats(fps=FPS, frame_annotations=[{"f": f, "ev": [], "ball": None, "poses": []} for f in range(length)])
+    analyzer = GameAnalyzer.__new__(GameAnalyzer)
+    analyzer.contact_spotter_path = "unused.pt"
+    analyzer._contact_spotter = _CapturingSpotter(spotted)
+    analyzer.match_segments = []
+    analyzer.calibration = SimpleNamespace(
+        frame_width=3840, frame_height=2160, net_y=900.0, net_x_left=1400.0, net_x_right=2500.0,
+        net_tape_top=900.0, net_tape_endpoint_y=(905.0, 895.0), net_floor_left=(1400.0, 1300.0),
+        net_floor_right=(2500.0, 1300.0), net_height_m=2.43,
+        court_corners=[(1500.0, 1100.0), (2400.0, 1100.0), (3900.0, 2000.0), (0.0, 2000.0)])
+
+    analyzer._spot_contacts(stats, FPS)
+
+    payload = analyzer._contact_spotter.payload
+    assert payload["court_corners"] == [[1500.0, 1100.0], [2400.0, 1100.0], [3900.0, 2000.0], [0.0, 2000.0]]
+    assert payload["net_floor_left"] == [1400.0, 1300.0]
+    assert payload["net_tape_endpoint_y"] == (905.0, 895.0)
