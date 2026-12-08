@@ -94,6 +94,25 @@ def test_hard_guards_stop_borrowing_another_stable_roster_players_touch(model):
     assert model.predict_features(features, [{"frame": 10, "type": "set", "video_id": "unseen"}], guards=True)[0]["label"] is None
 
 
+def test_near_side_threshold_is_045(tmp_path):
+    def labelled(p_near):
+        manifest = {"schema": "contact_author_expanded_candidate_v2", "selected_stage": "authors_all_sides",
+            "selected_method": "expanded_soft_hgb", "source_videos": ["training"],
+            "feature_views": {"all_sides": {"soft_columns": ["x"], "global_columns": ["g"]}}}
+        path = tmp_path/f"model_{p_near}.joblib"
+        joblib.dump({"manifest": manifest, "heads": {"all_sides/hgb_soft": [ProbabilityHead() for _ in range(3)]},
+            "team_models": [ProbabilityHead(p_near) for _ in range(3)], "transitions": {}}, path)
+        model = runtime.ContactAuthorModel(path, expected_sha256=runtime.sha(path))
+        features = {"columns": ["x"], "global_columns": ["g"], "global_features": np.ones((1, 1)),
+            "candidate_features": [np.array([[.9], [.1], [.04]])], "options": ["P1", "P2", "other_team"],
+            "evidence": [{"P1": {"frame": 10, "distance_body_heights": .1}}]}
+        contacts = [{"frame": 10, "type": "dig", "video_id": "unseen"}]
+        return model.predict_features(features, contacts)[0]["label"]
+    assert runtime.NEAR_SIDE_THRESHOLD == pytest.approx(.45)
+    assert labelled(.47) == "P1"
+    assert labelled(.43) == "other_team"
+
+
 def test_hard_guards_abstain_on_missing_ball_or_unconfirmed_replacement(model):
     features = {"columns": ["x"], "global_columns": ["g"], "global_features": np.ones((1, 1)),
         "candidate_features": [np.array([[.9], [.1], [.04]])], "options": ["P1", "P2", "other_team"],
@@ -215,3 +234,61 @@ def test_pipeline_preserves_learned_report_in_paired_exports(tmp_path, monkeypat
         data = json.loads((tmp_path/f"test_{suffix}.json").read_bytes())
         assert data["player_contacts"] == predicted
     assert stats.models["contact_author"]["sha256"] == "sha"
+
+
+def serve_annotations():
+    """P2 serves from outside the frame and walks onto the court afterwards."""
+    frames = []
+    for f in range(0, 400):
+        poses = [dict(pose(10, 1), player_id="P1")]
+        if f >= 40:
+            poses.append(dict(pose(80, 2), player_id="P2"))
+        frames.append({"f": f, "poses": poses, "ball": [150, 20]})
+    return {"fps": 30, "frames": frames}
+
+
+def serve_features(distance):
+    return {"columns": ["x"], "global_columns": ["g"], "global_features": np.ones((1, 1)),
+        "candidate_features": [np.array([[.9], [.1], [.04]])], "options": ["P1", "P2", "other_team"],
+        "evidence": [{"P1": {"distance_body_heights": distance}}]}
+
+
+def test_serve_visibility_rewards_people_who_appear_after_the_serve():
+    contacts = [{"frame": 20, "type": "serve"}, {"frame": 20, "type": "set"}]
+    gain = runtime.serve_visibility(serve_annotations(), contacts, ["P1", "P2"])
+    assert set(gain) == {0}  # only serves
+    assert gain[0]["P1"] == pytest.approx(0) and gain[0]["P2"] == pytest.approx(1)
+
+
+def test_offframe_server_replaces_a_distant_candidate(model):
+    contacts = [{"frame": 20, "type": "serve", "video_id": "unseen"}]
+    visibility = runtime.serve_visibility(serve_annotations(), contacts, ["P1", "P2"])
+    features = serve_features(1.2)
+    result = model.predict_features(features, contacts, serve_visibility=visibility)[0]
+    assert result["label"] == "P2" and result["actor"] is None
+    assert result["serve_rule"]["method"] == runtime.OFFFRAME_SERVE_METHOD
+    assert result["serve_rule"]["replaced_label"] == "P1"  # the distant ranked choice
+    # With hard guards the distant P1 abstains first; the rule fills the gap.
+    guarded = model.predict_features(features, contacts, guards=True, serve_visibility=visibility)[0]
+    assert guarded["label"] == "P2" and guarded["serve_rule"]["replaced_label"] is None
+    # A player the guards bench as off court cannot be the off-frame server.
+    benched = model.predict_features(features, contacts, on_court={"P2": [[200, 400]]}, guards=True,
+                                     serve_visibility=visibility)[0]
+    assert benched["label"] is None and "serve_rule" not in benched
+
+
+def test_offframe_server_keeps_a_visible_server_and_other_contacts(model):
+    contacts = [{"frame": 20, "type": "serve", "video_id": "unseen"}]
+    visibility = runtime.serve_visibility(serve_annotations(), contacts, ["P1", "P2"])
+    near = model.predict_features(serve_features(.1), contacts, serve_visibility=visibility)[0]
+    assert near["label"] == "P1" and "serve_rule" not in near
+    attack = [{"frame": 20, "type": "attack", "video_id": "unseen"}]
+    assert "serve_rule" not in model.predict_features(serve_features(1.2), attack, serve_visibility={})[0]
+
+
+def test_offframe_server_never_overrides_the_other_team(model):
+    model.bundle["team_models"] = [ProbabilityHead(.1) for _ in range(3)]
+    contacts = [{"frame": 20, "type": "serve", "video_id": "unseen"}]
+    visibility = runtime.serve_visibility(serve_annotations(), contacts, ["P1", "P2"])
+    result = model.predict_features(serve_features(1.2), contacts, serve_visibility=visibility)[0]
+    assert result["label"] == "other_team" and "serve_rule" not in result

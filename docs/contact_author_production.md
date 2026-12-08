@@ -97,6 +97,28 @@ and `roster_support` so this decision remains reviewable. These are runtime
 guards, not a new measured attribution-accuracy result. See the
 [reported-case investigation](contact_moments_and_authors_20261113.md).
 
+Off-frame server (`offframe_server_visibility_v1`, 2026-12-08):
+- When it applies: a near-side serve where no pose comes within 0.8 body heights
+  of the ball, so the server is outside the frame.
+- What it does: names the on-court roster member whose saved-ID visibility rises
+  most from the serve (±15 frames) to the next 1–10 s. The server walks onto the
+  court after serving.
+- Limits: it never overrides `other_team`, never picks a player that
+  `--hard-guards` rejected as off court, and needs a positive visibility gain.
+  It runs after both the default ranked decoding and `--hard-guards`.
+- Report fields: the row keeps `reason`, `serve_rule` (nearest distance,
+  per-person gain) and `replaced_label`.
+- Measured result: see
+  [the off-frame server check](contact_author_offframe_server_20261208.md).
+
+Near-side threshold (2026-12-08): a contact goes to the other team when the
+team-HMM near posterior is below `NEAR_SIDE_THRESHOLD = 0.45` (was 0.5).
+- The threshold was chosen leave one source out on 15 labelled sources.
+- Near players sent to the other team: 46 -> 30. Far contacts given to a near
+  player: 48 -> 58. Total side errors are unchanged.
+- Reports record it in `parameters.near_side_threshold`. See
+  [side methods](contact_author_side_methods_20261208.md).
+
 Both sides compete against identity photos; weak saved pose-side assignments
 cannot eliminate a confirmed near-side person. The runtime reproduces the winning
 experiment's +/-15-frame, stride-three observed-pose features, clean local-track

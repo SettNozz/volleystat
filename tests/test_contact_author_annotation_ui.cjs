@@ -2,7 +2,13 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {readFileSync} = require('node:fs');
 const vm = require('node:vm');
-const {frameTime, rectangle, sourcePoint} = require('../action_recognition/annotator/contact_author.js');
+const {frameTime, rectangle, sourcePoint, zoomTransform} = require('../action_recognition/annotator/contact_author.js');
+// Zoom keeps the ball near the top edge (15%) so the player under it is in view; edges clamp.
+assert.deepEqual(zoomTransform([1920, 1080], 3, 960, 540, 3840, 2160), [-960, -729]);
+assert.equal(zoomTransform([1920, 1080], 3, 960, 540, 3840, 2160)[1] + 3 * 270, 0.15 * 540);
+assert.deepEqual(zoomTransform([1920, 100], 3, 960, 540, 3840, 2160), [-960, 0]);
+assert.deepEqual(zoomTransform([1920, 2100], 3, 960, 540, 3840, 2160), [-960, -1080]);
+assert.equal(zoomTransform([1920, 1080], 1, 960, 540, 3840, 2160), null);
 const fps = 30000 / 1001;
 for (const f of [0,1,925,5012,21300]) assert.equal(Math.floor(frameTime(f, fps)*fps), f);
 assert.deepEqual(sourcePoint({clientX:150,clientY:100},{left:50,top:50,width:200,height:100},3840,2160),[1920,1080]);

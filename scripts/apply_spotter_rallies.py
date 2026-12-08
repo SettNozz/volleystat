@@ -86,6 +86,9 @@ def rebuild(annotations_path: Path, output: Path, checkpoint: str | None) -> dic
         **{key: annotations.get(key) for key in (
             "net_floor_left", "net_floor_right", "net_tape_top",
             "net_tape_endpoint_y", "net_height_m",
+            # court_relative_v3 spotters also read the court corners and
+            # the tape's x extent.
+            "net_x_left", "net_x_right", "court_corners",
         )},
     )
     analyzer._spot_contacts(stats, fps)
