@@ -31,6 +31,7 @@ import torch
 from torch import nn
 
 from action_recognition.rally_spotting import constrained_decode as cd
+from action_recognition.rally_spotting import court_features
 from action_recognition.rally_spotting import dense_contacts as dc
 from action_recognition.rally_spotting.model import RallySpottingTCN
 from action_recognition.rally_spotting.prepare import (
@@ -38,11 +39,31 @@ from action_recognition.rally_spotting.prepare import (
 )
 
 SCHEMA = "contact_spotter_v1"
+V2_FEATURE_SCHEMA = "resolution_normalized_v2"
 DEFAULT_WINDOW = 240
 DEFAULT_STRIDE = 120
 # ``between`` and ``rally_live`` may legitimately run longer than anything
 # observed, so their upper duration bound is dropped rather than guessed.
 UNBOUNDED = (0, 2)
+# Decoded events closer than this are one contact fired twice: keep the most
+# confident. 6 frames at 29.97 fps. Real consecutive contacts closer than that
+# are almost only attack->block pairs (docs/new_hall_generalization.md); at
+# 6 frames gold Khe4 typed macro F1 holds while hall-B F1 rises 0.764 -> 0.868.
+MERGE_SECONDS = 6 * 1001 / 30000
+
+
+def merge_near_duplicates(
+    events: Sequence[Mapping[str, Any]], window_frames: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Keep the most confident event of any group closer than ``window_frames``."""
+    if window_frames <= 0:
+        return [dict(event) for event in events], 0
+    kept: list[dict[str, Any]] = []
+    for event in sorted(events, key=lambda e: -float(e.get("confidence") or 0.0)):
+        if all(abs(int(event["frame"]) - int(k["frame"])) > window_frames for k in kept):
+            kept.append(dict(event))
+    kept.sort(key=lambda e: int(e["frame"]))
+    return kept, len(events) - len(kept)
 
 
 def window_starts(length: int, window: int, stride: int) -> list[int]:
@@ -88,10 +109,18 @@ def save_checkpoint(
     window: int = DEFAULT_WINDOW,
     stride: int = DEFAULT_STRIDE,
     transition_weight: float = 1.0,
+    feature_names: Sequence[str] | None = None,
+    feature_schema: str | None = None,
 ) -> None:
-    """Write a checkpoint that inference can use on its own."""
+    """Write a checkpoint that inference can use on its own.
+
+    ``feature_names``/``feature_schema`` default to the v2 continuous channels;
+    pass ``court_features.FEATURE_NAMES`` and ``court_features.SCHEMA`` for a
+    ``court_relative_v3`` model.
+    """
     if not members:
         raise ValueError("a checkpoint needs at least one trained member")
+    names = list(feature_names) if feature_names is not None else list(FEATURE_NAMES)
     torch.save(
         {
             "schema": SCHEMA,
@@ -100,7 +129,8 @@ def save_checkpoint(
             "mean": np.asarray(mean, dtype=np.float64),
             "std": np.asarray(deviation, dtype=np.float64),
             "constraints": dict(constraints),
-            "feature_names": list(FEATURE_NAMES),
+            "feature_names": names,
+            "feature_schema": feature_schema or V2_FEATURE_SCHEMA,
             "label_types": list(dc.LABEL_TYPES),
             "window": int(window),
             "stride": int(stride),
@@ -166,7 +196,12 @@ class SpottedEvents:
 class ContactSpotter:
     """Loaded checkpoint, ready to run over a finished analysis."""
 
-    def __init__(self, payload: Mapping[str, Any], device: torch.device | None = None):
+    def __init__(
+        self, payload: Mapping[str, Any], device: torch.device | None = None,
+        merge_seconds: float = MERGE_SECONDS,
+    ):
+        """``merge_seconds`` <= 0 keeps every decoded event (no duplicate merge)."""
+        self.merge_seconds = float(merge_seconds)
         schema = payload.get("schema")
         if schema != SCHEMA:
             raise ValueError(
@@ -174,10 +209,17 @@ class ContactSpotter:
                 "experiment checkpoint is not production-loadable"
             )
         saved_features = list(payload.get("feature_names") or [])
-        if saved_features != list(FEATURE_NAMES):
+        if saved_features == list(FEATURE_NAMES):
+            self.feature_schema = V2_FEATURE_SCHEMA
+            self._build_features = build_continuous_features
+        elif saved_features == list(court_features.FEATURE_NAMES):
+            self.feature_schema = court_features.SCHEMA
+            self._build_features = court_features.build_court_features
+        else:
             raise ValueError(
                 "checkpoint was trained on different feature channels "
-                f"({len(saved_features)} vs {len(FEATURE_NAMES)}); refusing to "
+                f"({len(saved_features)} vs {len(FEATURE_NAMES)} v2 / "
+                f"{len(court_features.FEATURE_NAMES)} v3); refusing to "
                 "run rather than silently feeding it the wrong inputs"
             )
         if list(payload.get("label_types") or []) != list(dc.LABEL_TYPES):
@@ -201,9 +243,12 @@ class ContactSpotter:
             self.members.append(model)
 
     @classmethod
-    def load(cls, path: str | Path, device: torch.device | None = None) -> "ContactSpotter":
+    def load(
+        cls, path: str | Path, device: torch.device | None = None,
+        merge_seconds: float = MERGE_SECONDS,
+    ) -> "ContactSpotter":
         payload = torch.load(str(path), map_location="cpu", weights_only=False)
-        return cls(payload, device=device)
+        return cls(payload, device=device, merge_seconds=merge_seconds)
 
     def probabilities(self, features: np.ndarray) -> np.ndarray:
         """Averaged member probabilities over already-built features."""
@@ -220,9 +265,10 @@ class ContactSpotter:
 
         ``annotations`` is the whole annotation payload, not just its frames:
         the feature builder needs ``frame_width``, ``frame_height``, ``fps``
-        and ``net_y`` to produce resolution-normalised channels.
+        and ``net_y`` to produce resolution-normalised channels; a
+        ``court_relative_v3`` checkpoint also reads the court calibration.
         """
-        frame_numbers, features = build_continuous_features(annotations)
+        frame_numbers, features = self._build_features(annotations)
         probabilities = self.probabilities(features)
         log_probabilities = np.log(np.clip(probabilities, 1e-12, None))
         decode_status = "ok"
@@ -263,6 +309,10 @@ class ContactSpotter:
                 "source": "dense_contact_spotter",
             })
 
+        fps = float(annotations.get("fps") or 0.0)
+        merge_window = int(round(self.merge_seconds * fps)) if fps > 0 else 0
+        events, merged = merge_near_duplicates(events, merge_window)
+
         counts: dict[str, int] = {}
         for event in events:
             counts[event["type"]] = counts.get(event["type"], 0) + 1
@@ -280,6 +330,8 @@ class ContactSpotter:
                 "events": len(events),
                 "per_type": counts,
                 "dropped_self_inconsistent": inconsistent,
+                "merged_near_duplicates": merged,
+                "merge_window_frames": merge_window,
                 "warm_up_note": (
                     "contacts in non-game time are not removed here; the "
                     "model cannot tell warm-up from play. Use --match-config."

@@ -185,7 +185,7 @@ Main code:
 ## Ball trajectory invariants
 
 - Primary detector comes from logical model `ball_detector`; tiled second opinion from `ball_detector_tiled`.
-- `ball_detector` is the user-promoted new-hall adaptation at imgsz 1920 (MLflow `volleystat_ball_detector_1920`); it only runs at 1920. The previous 1920 and 1280 models remain available. Deployment, regression limits and rollback metadata: `docs/new_hall_adaptation_round1.md`. Weights and imgsz are in the ball cache key. Registry downloads are cached per MLflow name; offline selection must match the configured pin, while a reachable registry's other bytes are flagged `sha256_mismatch`.
+- `ball_detector` is the user-promoted new-hall adaptation (MLflow `volleystat_ball_detector_1920`). Trained at 1920; since 2026-11-30 it runs at imgsz 3840 by user decision (new-hall recall; costs old-hall/sub-4K recall, union with 1920 measured best): `docs/ball_native_resolution.md`. The previous 1920 and 1280 models remain available. Deployment, regression limits and rollback metadata: `docs/new_hall_adaptation_round1.md`. Weights and imgsz are in the ball cache key. Registry downloads are cached per MLflow name; offline selection must match the configured pin, while a reachable registry's other bytes are flagged `sha256_mismatch`.
 - Static-source suppression runs before global solver and again on selected trajectory where needed.
 - Global DP chooses candidate identity. Smoother refines coordinate noise; it must not smooth across contacts, gaps, restarts, or impossible jumps.
 - Default smoothing is `moderate` (7 frames).
@@ -486,7 +486,9 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   `rallies`, `service_attempts`, `rally_lifecycle` (`spotter_rallies_v1`,
   serve-anchored; recovered serves stay `inferred`); FSM versions stay in the
   `*_fsm` keys; `match_analytics` and `attack_heatmap` stay FSM-derived. The
-  spotter writes `team: null`. A final-fit checkpoint has no held-out score:
+  spotter writes `team: null`. Production checkpoint (2026-12-08) is `court_relative_v3`
+  and needs the analysis court calibration. Decoded events closer than 0.2 s merge to the
+  most confident (`MERGE_SECONDS`, since 2026-12-07). A final-fit checkpoint has no held-out score:
   quote leave-one-video-out experiments. `scripts/apply_spotter_rallies.py`
   rebuilds a saved result. See `docs/production_contact_spotter.md`.
 - **Player identity** (default on, side b, initial P1-P6): method
@@ -629,6 +631,7 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
 ## Research and experiment history
 
 New-hall training, explicitly user-requested production promotion and partial-source evaluation limits: `docs/new_hall_adaptation_round1.md`.
+Camera-invariant spotter channels (`court_relative_v3`) and geometric augmentation, leave-one-hall-out: `docs/new_hall_generalization.md`.
 
 Dated experiment notes (annotation projects, benchmarks, measured numbers,
 artifact paths, ports and their caveats) live verbatim in

@@ -124,7 +124,7 @@ def main():
                              "imgsz unless --ball-imgsz is given)")
     parser.add_argument("--ball-imgsz", type=int, default=None, metavar="N",
                         help="Ball YOLO input size (default: the ball_detector registry "
-                             "entry, 1920 for the current model; use 1280 with "
+                             "entry, 3840 for the current model; use 1280 with "
                              "models/best_fullframe). Part of the ball cache key")
     parser.add_argument("--pose-model", default=None, metavar="PATH",
                         help="Override pose estimation model path")

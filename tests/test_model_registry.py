@@ -367,13 +367,15 @@ def test_cache_is_per_registered_model_not_per_logical_name(registry, weights, t
     assert "sha256_mismatch" not in resolved.extra
 
 
-def test_shipped_ball_detector_runs_at_the_size_it_was_trained_for():
+def test_shipped_ball_detector_runs_at_native_4k_width():
+    # Trained at 1920; inference at 3840 keeps small far balls at native size
+    # (docs/ball_native_resolution.md). The registry name keeps its history.
     entry = mr.load_config()["ball_detector"]
-    assert entry["imgsz"] == 1920
+    assert entry["imgsz"] == 3840
     assert entry["registry_name"] == "volleystat_ball_detector_1920"
 
 
-@pytest.mark.parametrize("override, expected", [(None, 1920), (1280, 1280)])
+@pytest.mark.parametrize("override, expected", [(None, 3840), (1280, 1280)])
 def test_ball_imgsz_comes_from_the_registry_unless_given(tmp_path, override, expected):
     from src.pipeline.game_analyzer import GameAnalyzer
 
