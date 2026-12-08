@@ -70,14 +70,15 @@
     "contact_spotter": {
       "registry_name": "volleystat_contact_spotter",
       "alias": "production",
-      "artifact": "spotter_20261128_v1.pt",
-      "fallback": "models/new_hall_20261128_v1/contact_spotter/spotter_20261128_v1.pt",
-      "sha256": "30601528bdeeb6568dcbecb7c6219c05a987d6a4a0d4c791ed12d114e3305814",
+      "artifact": "spotter_20261208_v3aug.pt",
+      "fallback": "models/new_hall_20261208_v1/contact_spotter/spotter_20261208_v3aug.pt",
+      "sha256": "ff9aa130a579d279aa9936b5321430faaae2fb88c6a9f199d418b461a26e6c80",
       "files": {
-        "deployment.json": "2e79ceed39270586bdda3120818cc0a87f5a4d9a313fd72e9ebc3a985c25ef09",
-        "spotter_20261128_v1.pt.json": "47449408dfc289766bed971299e10d73bcde6b958b0a25e06f134b107ba1a46b"
+        "training_manifest.json": "0ab1d08de0150f6ee4c5cae36211a5aba07f571ed4d55baf2a8656b79a0ddf7c",
+        "deployment.json": "24f16f5fa0b210d2e60ac275f91f1c2bffc225846266518c6cc2c756a538f74d",
+        "spotter_20261208_v3aug.pt.json": "23fca7933040371055e1931c5b3a18d1748e709ff5e09ed1a20ce4dfa82daac4"
       },
-      "note": "User-requested production promotion on 2026-11-28 of new-hall round 1. Human labels from en9RD3w5Kw8 plus legacy replay; independent new-hall validation pending. See docs/new_hall_adaptation_round1.md and the pinned deployment.json. Previous weights are preserved."
+      "note": "User-authorized promotion on 2026-12-08 of the court_relative_v3 spotter with camera-warp augmentation, trained from scratch on 3 gold videos + friday/bavua/en9 (human labels, 3 members, deterministic). Independent hall B (ots3jpQUUAc, never trained): F1 0.860 / typed 0.792 vs previous 0.862 / 0.756 with the 0.2 s merge. Leave-one-gold-out Khe4 fold estimates about -0.02 F1 on the old 1 m hall. See docs/new_hall_generalization.md and the pinned deployment.json. Previous models preserved."
     },
     "contact_author": {
       "registry_name": "volleystat_contact_author",

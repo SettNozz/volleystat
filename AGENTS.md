@@ -486,7 +486,8 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   `rallies`, `service_attempts`, `rally_lifecycle` (`spotter_rallies_v1`,
   serve-anchored; recovered serves stay `inferred`); FSM versions stay in the
   `*_fsm` keys; `match_analytics` and `attack_heatmap` stay FSM-derived. The
-  spotter writes `team: null`. Decoded events closer than 0.2 s merge to the
+  spotter writes `team: null`. Production checkpoint (2026-12-08) is `court_relative_v3`
+  and needs the analysis court calibration. Decoded events closer than 0.2 s merge to the
   most confident (`MERGE_SECONDS`, since 2026-12-07). A final-fit checkpoint has no held-out score:
   quote leave-one-video-out experiments. `scripts/apply_spotter_rallies.py`
   rebuilds a saved result. See `docs/production_contact_spotter.md`.

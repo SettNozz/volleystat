@@ -65,6 +65,22 @@ The spotter runs after the clean FSM replay and after `pose_f` is rebuilt, over
 the same final ball coordinates and poses the exported annotations carry. It
 needs no labels, so it works on a video nobody has annotated.
 
+### Production checkpoint: court_relative_v3 (since 2026-12-08)
+
+User-authorized promotion of `models/new_hall_20261208_v1/contact_spotter/spotter_20261208_v3aug.pt`
+(MLflow `volleystat_contact_spotter` v4, SHA256 `ff9aa130…6c80`): channels in
+court/net coordinates with camera-warp augmentation, trained from scratch on
+the three gold videos plus Friday, BavUA and en9 (`docs/new_hall_generalization.md`).
+It needs the analysis calibration: `_spot_contacts` passes `court_corners`,
+tape endpoints, net floor line and net height in the payload. Without court
+corners the spotter refuses and the run keeps FSM events (logged).
+Independent hall B, full pipeline with the merge: F1 0.852 / typed 0.784
+(previous spotter on the same analysis 0.862 / 0.756). The gold Khe4 fold
+estimates about -0.02 F1 on the old 1 m hall. Rollback: restore the
+`contact_spotter` entry from `models/new_hall_20261208_v1/previous_model_registry.json`
+and move the MLflow `production` alias back to the version in
+`previous_aliases.json`.
+
 ### Near-duplicate merge (since 2026-12-07)
 
 `ContactSpotter.run` keeps only the most confident of any decoded events closer

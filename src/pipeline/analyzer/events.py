@@ -120,6 +120,23 @@ class EventsMixin:
             "net_y": calib.net_y if calib else 370.0,
             "frames": stats.frame_annotations,
         }
+        if calib is not None:
+            # court_relative_v3 checkpoints read the court and net geometry,
+            # the same fields the exported annotations carry.
+            def geometry(name):
+                return getattr(calib, name, None)
+            floor_left, floor_right = geometry("net_floor_left"), geometry("net_floor_right")
+            corners = geometry("court_corners")
+            payload.update({
+                "net_x_left": geometry("net_x_left"),
+                "net_x_right": geometry("net_x_right"),
+                "net_tape_top": geometry("net_tape_top"),
+                "net_tape_endpoint_y": geometry("net_tape_endpoint_y"),
+                "net_floor_left": list(floor_left) if floor_left else None,
+                "net_floor_right": list(floor_right) if floor_right else None,
+                "net_height_m": geometry("net_height_m"),
+                "court_corners": [list(point) for point in corners] if corners else None,
+            })
         try:
             spotted = self._contact_spotter.run(payload)
         except Exception as error:
