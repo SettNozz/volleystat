@@ -811,3 +811,124 @@ entry point; restore with `git checkout c2acb60 -- <path>`:
 - `src/tracking/contact_author_identity_graph.py`,
   `src/tracking/contact_author_identity_adapters.py`: unused contact-author
   identity experiment scaffolding.
+
+## Moved from AGENTS.md on 2026-12-13
+
+### Model registry incident (2026-11-08)
+
+Incident 2026-11-08: `git worktree remove --force` followed Windows junctions and emptied `models/` and `experiments_three_full_gold_multiscale_v2`. Everything was restored and verified byte-identical: by a cache-only replay of a pre-incident run, and the event checkpoints from `shutil.copy2` copies in `results/event_team_pose_offline_20261027_v3/historical_checkpoints`.
+
+### Production subsystem detail
+
+
+Default-on stages after the core ball/pose/FSM pipeline. Measurements, artifact
+paths and experiment history: `docs/agent_history.md` and the linked docs.
+
+- **Model-output cache** (always on): `src/models/inference_cache.py` binds raw
+  ball proposals, raw YOLO poses (before court filtering), OSNet embeddings
+  (keyed by frame + pixel crop), event logits and contact probabilities to video
+  bytes, weights, settings and runtime. ByteTrack replays on CPU from raw poses.
+  `--require-model-cache` forbids inference. New weights invalidate only their
+  stage; post-processing changes never invalidate raw outputs.
+  `scripts/model_cache.py inspect|import-reid`. See `docs/model_output_cache.md`.
+- **Contact spotter**: `--contact-spotter <ckpt>`; every viewer upload resolves
+  the current `contact_spotter` registry entry, with a pinned offline fallback. A
+  `contact_spotter_v1` checkpoint (trainer `scripts/models/train_contact_spotter.py`,
+  loader `action_recognition/rally_spotting/contact_spotter.py`) must ship its
+  members, normalisation and decode constraints. It replaces `all_events`/`ev`,
+  `rallies`, `service_attempts`, `rally_lifecycle` (`spotter_rallies_v1`,
+  serve-anchored; recovered serves stay `inferred`); FSM versions stay in the
+  `*_fsm` keys; `match_analytics` and `attack_heatmap` stay FSM-derived. The
+  spotter writes `team: null`. Production checkpoint (2026-12-08) is `court_relative_v3`
+  and needs the analysis court calibration. Decoded events closer than 0.2 s merge to the
+  most confident (`MERGE_SECONDS`, since 2026-12-07). A final-fit checkpoint has no held-out score:
+  quote leave-one-video-out experiments. `scripts/apply_spotter_rallies.py`
+  rebuilds a saved result. See `docs/production_contact_spotter.md`.
+- **Player identity** (default on, side b, initial P1-P6): method
+  `osnet_tracklet_roster_v5` (`src/tracking/player_roster_discovery.py`,
+  `player_identity_workflow.py`, `src/models/player_reid_encoder.py`). The
+  roster is the six people present longest among appearance groups of clean
+  tracklets from the whole video; co-visible tracklets never merge; boxes are
+  matched to those galleries per frame, and known other people stay unknown.
+  `--player-identity-method seed-frame` is the older
+  `osnet_frozen_gallery_kalman_roster_v4` (`player_reid.py`, `player_motion.py`,
+  `player_identity_consistency.py`); it also runs for short clips and jersey
+  constraints. Score identity changes with
+  `scripts/evaluation/evaluate_player_identity_movement.py` against a
+  `human_player_movement_v1` export before changing defaults.
+  `poses[].id` stays raw; `player_id` and
+  `identity` are separate; unknown is null / `P?`, never a recycled ID.
+  Substitutions (default on, `--no-player-substitutions`):
+  `src/tracking/player_substitutions.py` (`presence_handoff_v1`) runs after the
+  final rallies, before contact authors. A non-roster person's on-court stint
+  that starts as a roster player's ends, outside any rally, is a substitution;
+  the substitute gets the next ID (P7, P8, ...), everyone involved is limited
+  to their own on-court intervals, and contact authors skip benched players.
+  Events live in `player_identity.substitutions`; viewer overlay/panel/stats
+  read them. Explicit `player_identity_roster_v2` anchors
+  (`scripts/apply_player_identity.py add-player`) still work; returning
+  players keep their IDs. Install assets once with `scripts/models/install_player_reid.py`; no
+  runtime downloads. `scripts/apply_player_identity.py export-seed|apply`
+  writes fresh paired results. Opt-in jersey OCR (pinned TrOCR,
+  `scripts/models/install_jersey_ocr.py`; reads from
+  `scripts/evaluation/read_jersey_numbers.py`; `apply --jersey-reads`) adds
+  number constraints to `associate()`; it is not in default analysis. See
+  `docs/player_identity_workflow.md`.
+- **Contact author** (default on): `src/tracking/contact_author_runtime.py` runs
+  after identity and final events with logical model `contact_author` (all10
+  `expanded_soft_hgb`, SHA256 `4fd55ffaea4a7280a1a87bb358c303fcfeb7a364bed92324389fe018dbf96091`,
+  installed by `scripts/models/promote_contact_author.py install`).
+  `--no-contact-author` (CLI) / `--legacy` (replay) restore the old heuristic.
+  `scripts/apply_player_contacts.py` replays cache-only; `--capture-missing-reid`
+  permits missing OSNet crops only. A near-side serve with no pose within 0.8
+  body heights of the ball gets the roster ID that appears after the serve
+  (`offframe_server_visibility_v1`, `docs/contact_author_offframe_server_20261208.md`).
+  Other team below near posterior `NEAR_SIDE_THRESHOLD = 0.45` (user decision 2026-12-08,
+  `docs/contact_author_side_methods_20261208.md`).
+  Human attribution reviews append to
+  `<stem>_player_contact_reviews.jsonl`, bound to SHA256 of both analysis
+  files. Method `..._soft_hgb_v2`: automatic roster plus up to 12 identity-pass
+  gallery views per person; argmax of model scores. The 2026-11-13 eligibility
+  rules and substitution mask are `review_flags` only (`--hard-guards` restores
+  them): held-out automatic-roster exact person 352 -> 437/585 (74.7%);
+  human-confirmed photos 483/585. See `docs/contact_author_method_comparison_20261114.md`,
+  `docs/contact_author_production.md`, `docs/player_contacts.md`.
+- **Contact side** (default on, `--no-contact-side`): `src/tracking/contact_side.py`
+  runs after the spotter on the final `all_events`, with no inference. Ball box
+  size against the net-plane ball size (tape height over the floor line), summed
+  over a possession; weak possessions alternate inside a rally. Adds `side`
+  (`a` far / `b` near), `side_score`, `side_source`, `side_confident`,
+  `side_ball_px` to events and a `contact_side_v1` report to both exports.
+  `team` is never written. Abstains without net geometry, for a camera that is
+  not end-on, and when box sizes disagree with the calibration. With contact
+  authors it records `author_check` disagreements as review hints only. See
+  `docs/team_attribution.md`.
+- **Statistics evidence**: `statistics_reconciliation.py` supplies player totals,
+  metric clips and Excel from source-scoped rally/point joins; ambiguous joins
+  abstain. Player statistics uses plain numeric values and no evidence-coverage
+  column; the evidence-review link stays below the table. Point reviews append beside results, bound to both source hashes;
+  confirming a winner never verifies a contact or attack outcome. See
+  `docs/statistics_evidence.md`. Original FSM score/heatmap remain separate.
+- **Contact moments**: shared `contact_moments.py` groups duplicate model evidence for highlights/statistics. The 2026-11-13 author guards are opt-in since 2026-11-14 (they cost held-out accuracy). See `docs/contact_moments_and_authors_20261113.md`.
+- **Pose input and net floor**: default `--pose-imgsz 2560`.
+  `GameAnalyzer._validated_net_floor` falls back to the homography world-y=0
+  line (`calibrated_court_midline_fallback`) when the detected divider fails the
+  post-spacing gate; source calibration stays unchanged. The user draws the
+  divider by hand when needed (viewer `manual_court_midline`); do not make the
+  court-midline divider the default without asking.
+- **Optional SAM pose recovery**: `--person-masks <masks.jsonl>` enables
+  `src/detection/sam_pose_recovery.py`. Keypoints come only from YOLO crops;
+  output `source=sam_guided_yolo_pose` with negative mask-track IDs (separate
+  namespace, not ByteTrack continuity). See `docs/sam_people_masks.md`.
+- **Calibration order**: `scripts/interactive_court_calibration.py` writes
+  corners in a different order than `GameAnalyzer._load_calibration` expects.
+  Always run `scripts/normalize_calibration.py` and check
+  `world y=-9 < y=0 < y=+9` in image rows. The 4K gold videos use
+  `configs/court_setups.json:setup_1` via
+  `scripts/evaluation/build_setup_calibration.py`, never root
+  `court_calibration.json`.
+- **Contact review of unannotated video**:
+  `action_recognition/annotator/contact_review_annotator.py`; records start
+  `label_source: "model"`, `verified: false`; nothing is promoted into a dataset
+  automatically. See `docs/contact_review_workflow.md`.
+
