@@ -58,6 +58,12 @@
         <button class="ctrl active" onclick="setSpeed(1, this)" id="speed1">1×</button>
         <span class="time-display" id="timeDisplay">0:00 / 0:00</span>
       </div>
+      <div class="btn-row vertical-export">
+        <select id="verticalRally" class="ctrl" aria-label="Rally to export"></select>
+        <button type="button" class="ctrl" id="verticalExport" onclick="exportVerticalRally()" title="Vertical clip that follows the ball, for Reels, Shorts or TikTok">Export 9:16</button>
+        <span class="vertical-status" id="verticalStatus" role="status"></span>
+        <a class="vertical-download" id="verticalDownload" hidden download>Download</a>
+      </div>
     </div>
 
     </div>
@@ -272,6 +278,7 @@ const INITIAL_PAGE = {{ initial_page | default('video') | tojson }};
 <script src="{{ url_for('static', filename='viewer_overlay.js') }}"></script>
 <script src="{{ url_for('static', filename='viewer_events.js') }}"></script>
 <script src="{{ url_for('static', filename='viewer_highlights.js') }}"></script>
+<script src="{{ url_for('static', filename='viewer_vertical_export.js') }}"></script>
 <script src="{{ url_for('static', filename='viewer_page.js') }}"></script>
 </body>
 </html>

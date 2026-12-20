@@ -72,4 +72,11 @@ Result library (`/library`, JSON at `/api/library`) indexes every `<stem>_stats.
   controls and dialogs toggles playback. Name, jersey and position
   (outside/middle/setter/opposite/libero) are per-browser `localStorage`, never
   written to results.
+- **Vertical rally export**: the row under the playback controls selects the
+  rally at the current video position; choosing another one moves the video.
+  **Export 9:16** posts its index to `/api/vertical_export/<job>` and renders in
+  the background, one clip at a time (`src/viewer_app/vertical_exports.py`,
+  `viewer_vertical_export.js`). Files go to `vertical/` next to the analysis.
+  Their name carries a digest of the analysis, range and settings, so repeats
+  reuse the file and nothing is overwritten.
 - **Viewer names and controls**: `team_names.js` owns browser-local result-scoped team labels and live `team-names-changed` updates; `viewer_controls.css` styles native selects with a progressive `base-select` picker and native fallback. Keep unknown sides unknown and escape names in HTML templates.

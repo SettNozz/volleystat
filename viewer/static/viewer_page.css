@@ -83,6 +83,9 @@ button.ctrl { background: var(--card); border: 1px solid var(--border); color: v
 button.ctrl:hover { border-color: var(--primary); color: var(--primary); }
 button.ctrl.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 .time-display { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+.vertical-export { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.vertical-status { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vertical-download { font-size: 12.5px; font-weight: 600; color: var(--primary); }
 
 .clips-title { font-size: 13px; font-weight: 700; color: var(--muted2); margin-bottom: 8px; }
 .clips-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }

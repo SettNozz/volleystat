@@ -51,6 +51,8 @@ Video analysis now prepares inputs above 30 fps at 30000/1001 fps before detecti
 
 For a previously analyzed 59.94 fps video, reuse final ball/pose observations with `python scripts/replay_video_fps.py --annotations <stem>_annotations.json --output <fresh-directory> --fps-cache-dir D:/videos_for_analysis_TM/fps30_video_cache`. This writes a separate 29.97 fps playback video and result, recomputes temporal features/FSM/events, and maps OSNet lookups back to original frame keys. It requires the original source, complete observations, court calibration, retained roster anchors and unchanged detector/sequence weights. Source labels/results stay untouched. Re-encoded playback bytes never receive fabricated raw detection-cache entries. See [frame-rate preparation](docs/frame_rate_preparation.md).
 
+For Reels, Shorts or TikTok, choose a rally under the video in the viewer and click **Export 9:16**. The clip includes 2 s before the serve and 2 s after the end of the rally, and is kept in `vertical/` next to the analysis. For any other time range, run `python scripts/export_vertical_video.py <stem>_annotations.json [--start 3 --end 12]`. It renders a 1080x1920 clip whose crop follows the saved ball trajectory, without model inference. `--zoom` sets how much of the frame height is kept and `--smooth` how calmly the camera moves. The output is `<stem>_vertical.mp4` plus a JSON with the camera path; existing files are never overwritten.
+
 ### 1. Prepare the environment
 
 Use Python 3.11. An NVIDIA GPU is recommended for 4K analysis; the reference workstation uses an RTX 5070 Ti 16 GB and 32 GB RAM. The commands below use PowerShell from the repository root and the tested PyTorch 2.7.1 / CUDA 12.8 build.
