@@ -1,5 +1,6 @@
 """Native GPU frame order, audio, color planes and reusable output integration."""
 
+from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
@@ -137,3 +138,53 @@ def test_cuda_kernel_matches_independent_nv12_plane_sampling(black):
     expected = torch.cat((y[0, 0], uv[0].permute(1, 2, 0).reshape(height // 2, width))).round().clamp(0, 255).to(torch.uint8)
     stream.synchronize()
     assert (actual.to(torch.int16) - expected).abs().max().item() <= 1
+
+
+def _timeline(pts):
+    timeline = lens_gpu._FrameTimeline(Fraction(1, 60000), Fraction(0), Fraction(60000, 1001))
+    for value in pts:
+        timeline.demuxed(value)
+    return timeline
+
+
+def test_timeline_accepts_joined_chapters_and_decode_order():
+    # The second chapter starts 920 ticks (15 ms) late, as in a joined GoPro set.
+    shown = [0, 1001, 2002, 3923, 4924, 5925]
+    timeline = _timeline([-1001, 0, 2002, 1001, 3923, 5925, 4924])
+    assert not timeline.decoded(-1001)
+    assert all(timeline.decoded(value) for value in shown)
+    assert timeline.count == len(shown)
+
+
+@pytest.mark.parametrize("decoded", [[0, 2002], [0, 1001, 1001], [0, 1002], [1001, 0]])
+def test_timeline_rejects_lost_repeated_changed_or_reordered_frames(decoded):
+    timeline = _timeline([0, 1001, 2002])
+    with pytest.raises(ValueError, match="NVDEC timestamps changed"):
+        for value in decoded:
+            timeline.decoded(value)
+
+
+def test_timeline_rejects_a_real_gap():
+    timeline = _timeline([0, 1001, 60000])
+    assert timeline.decoded(0) and timeline.decoded(1001)
+    with pytest.raises(ValueError, match="drift"):
+        timeline.decoded(60000)
+
+
+def test_device_pipeline_accepts_a_joined_chapter_step(gpu_source, tmp_path):
+    joined = tmp_path / "joined.mp4"
+    # Repeat the clip to 20 s, then delay the second half by 15 ms. The packets
+    # are copied; a shorter clip would fail the separate average-rate check.
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-n", "-stream_loop", "19", "-i", str(gpu_source),
+                    "-map", "0:v:0", "-c", "copy",
+                    "-bsf:v", "setts=pts=PTS+gte(PTS*TB\\,10)*0.015/TB:dts=DTS",
+                    "-video_track_timescale", "60000", str(joined)], check=True, capture_output=True)
+    packets = json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts",
+         "-of", "json", str(joined)]))["packets"]
+    pts = sorted(packet["pts"] for packet in packets)
+    steps = sorted(after - before for before, after in zip(pts, pts[1:]))
+    assert max(steps[:-1]) <= 5010 and 5800 < steps[-1] < 6000
+    _, record = prepare_video(joined, LensCorrection(True, 112.6, .5),
+                              directory=tmp_path / "prepared", backend="cuda")
+    assert record["decoder"] == "nvdec_device" and record["frames"] == len(pts)

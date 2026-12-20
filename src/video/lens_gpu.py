@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from fractions import Fraction
+import heapq
 import subprocess
 import time
 
@@ -69,6 +70,41 @@ def _pipe_frames(source, width, height, stream, run_options, errors):
             process.wait()
 
 
+class _FrameTimeline:
+    """Check decoded frames against the container's own timestamps.
+
+    Joined camera chapters can leave a sub-frame step in an otherwise constant
+    timeline. That is a property of the file, not a decoder fault, so ordering
+    is checked against the demuxed packets. Drift from the constant-rate output
+    is bounded separately, by the limit used for the final duration check.
+    """
+
+    def __init__(self, timebase, start, fps):
+        self.timebase, self.start, self.fps = timebase, start, fps
+        self.limit = max(.1, 2 / float(fps))
+        self.pending = []
+        self.count = 0
+
+    def _seconds(self, pts):
+        return pts * self.timebase - self.start
+
+    def demuxed(self, pts):
+        if self._seconds(pts) >= 0:
+            heapq.heappush(self.pending, pts)
+
+    def decoded(self, pts):
+        """Return whether a frame is visible; reject lost or reordered frames."""
+        seconds = self._seconds(pts)
+        if seconds < 0:
+            return False
+        if not self.pending or heapq.heappop(self.pending) != pts:
+            raise ValueError("NVDEC timestamps changed; use --backend cpu for this source")
+        if abs(float(seconds - self.count / self.fps)) > self.limit:
+            raise ValueError("Video timestamps drift from a constant frame rate; normalize timing first")
+        self.count += 1
+        return True
+
+
 def _device_frames(source, info, fps, stream):
     """Keep native GoPro H.264/HEVC frames on the CUDA device throughout."""
     import torch
@@ -79,21 +115,18 @@ def _device_frames(source, info, fps, stream):
                                cudastream=stream.cuda_stream, usedevicememory=True)
     timebase = Fraction(demuxer.GetTimebaseNum(), demuxer.GetTimebaseDen())
     start = Fraction(str(info.get("start_time", "0")))
-    count = 0
+    timeline = _FrameTimeline(timebase, start, fps)
 
     def visible(frames):
-        nonlocal count
         for frame in frames:
-            seconds = frame.getPTS() * timebase - start
-            if seconds < 0:
-                continue
-            if abs(float(seconds - count / fps)) > max(.002, 2 * float(timebase)):
-                raise ValueError("NVDEC timestamps changed; use --backend cpu for this source")
-            count += 1
-            yield torch.from_dlpack(frame)
+            if timeline.decoded(frame.getPTS()):
+                yield torch.from_dlpack(frame)
 
     try:
         for packet in demuxer:
+            # An empty flush packet carries no frame.
+            if packet.bsl:
+                timeline.demuxed(packet.pts)
             yield from visible(decoder.Decode(packet))
         yield from visible(decoder.Decode(nvc.PacketData()))
     finally:
