@@ -33,6 +33,16 @@ def _browser(payload):
     return json.loads(result.stdout)
 
 
+@pytest.mark.parametrize("script", ["js/calibration_workflow.cjs", "test_lens_correction_ui.cjs"])
+def test_calibration_editor_scripts(script):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to exercise the shipped viewer scripts")
+    result = subprocess.run([node, str(Path(__file__).parent / script)], text=True,
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def _load(tmp_path, edit=EDIT, net_height=2.34):
     source = tmp_path / "court_calibration.json"
     source.write_text(json.dumps(_manual_calibration(edit, 3840, 2160, net_height)))

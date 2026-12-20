@@ -171,3 +171,46 @@ def test_invalid_ball_reconstruction_never_starts_job(scene):
         response = client.post("/analyze", json={"video_path": str(source), "ball_reconstruction": "guess"})
     assert response.status_code == 400
     thread.assert_not_called()
+
+
+def test_saved_preset_keeps_tape_and_applies_only_to_its_lens(scene, tmp_path):
+    source, frame, _, edit = scene
+    lens = {"enabled": True, "preset": "gopro_hero10_superview", "hypersmooth": "on", "balance": 0.5}
+    frame = np.zeros((90, 160, 3), dtype=np.uint8)
+    with patch.object(viewer, "PROJECT_ROOT", tmp_path), \
+            patch.object(viewer, "COURT_SETUPS_PATH", tmp_path / "setups.json"), \
+            patch.object(viewer, "_calibration_frame", return_value=(frame, 10)), viewer.app.test_client() as client:
+        def preview(**extra):
+            return client.post("/api/analysis_calibration", json={"video_path": str(source), **extra}).get_json()
+        corrected = preview(lens_correction=lens)
+        assert corrected["lens_focal_px"] > 0
+        saved = client.post("/api/court_setups", json={
+            "name": "Hall", "court_corners": edit["court_corners"], "frame_width": 160, "frame_height": 90,
+            "net_line_points": [[20, 25], [140, 29]], "lens_correction": lens,
+            "lens_profile_sha256": corrected["lens_profile_sha256"],
+        }).get_json()
+        reopened = preview(setup_id=saved["id"], lens_correction=lens)
+        raw = preview(setup_id=saved["id"])
+        broken = client.post("/api/court_setups", json={
+            "name": "Bad", "court_corners": edit["court_corners"], "frame_width": 160, "frame_height": 90,
+            "net_line_points": [[20, 25]]})
+    assert broken.status_code == 400
+    assert reopened["court_corners"] == edit["court_corners"]
+    np.testing.assert_allclose(reopened["net_tape"], [[20, 25], [140, 29]])
+    assert reopened["setups"][0]["lens_correction"] == lens
+    assert not reopened["setup_rejected"]
+    assert raw["court_corners"] is None and raw["setup_rejected"]
+    assert raw["lens_focal_px"] is None
+
+
+def test_preset_focal_is_the_focal_of_the_exported_map():
+    from src.video.lens_profiles import preset_focal, preset_maps
+    profile = LensCorrection(enabled=True, preset="gopro_hero10_superview", hypersmooth="on")
+    map_x, _ = preset_maps(1600, 900, profile)
+    # Near the optical axis the fisheye is linear: the source moves by
+    # source focal / output focal pixels per output pixel.
+    from src.video.lens_profiles import _preset_projection, superview_coordinates
+    camera, _, projection, virtual = _preset_projection(1600, 900, profile)
+    assert preset_focal(1600, 900, profile) == pytest.approx(projection[0, 0])
+    step = superview_coordinates(np.array([10 * camera[0, 0] / projection[0, 0] / virtual]), np.array([0.0]))[0][0] * 1600
+    assert map_x[450, 810] - map_x[450, 800] == pytest.approx(step, rel=0.01)

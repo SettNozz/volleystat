@@ -34,7 +34,7 @@ async function preview() {
   }
   el('videoPath').value = 'clip.webm';
   el('previewTime').value = 0;
-  el('calibrationMode').value = 'net';
+  el('calibrationMode').value = 'lines';
   el('netProfile').value = input.profile;
   const sandbox = {
     document: {getElementById: el}, window: {devicePixelRatio: 1.25},
@@ -47,6 +47,7 @@ async function preview() {
   vm.runInContext(source('court_geometry.js'), sandbox);
   vm.runInContext(source('upload_calibration.js'), sandbox);
   await el('previewCalibration').listeners.click();
+  el('calibrationStep2').listeners.click();
   const canvas = el('calibrationCanvas');
   const event = ([x, y]) => ({
     clientX: input.rect.left + x * input.rect.width / canvas.width,

@@ -51,7 +51,7 @@ def superview_coordinates(x, y):
     return px, py
 
 
-def preset_maps(width, height, profile):
+def _preset_projection(width, height, profile):
     data, _ = calibration_data()
     superview = profile.preset == "gopro_hero10_superview"
     aspect = width / height
@@ -75,6 +75,18 @@ def preset_maps(width, height, profile):
         scale = (width / virtual_width) * (1 - profile.balance) + profile.balance
         focal = (projection[0, 0] + projection[1, 1]) * .5 * scale
         projection = np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]])
+    return camera, distortion, projection, virtual_width
+
+
+def preset_focal(width, height, profile):
+    """Focal length in pixels of the image that ``preset_maps`` produces."""
+    projection = _preset_projection(width, height, profile)[2]
+    return float(projection[0, 0] + projection[1, 1]) / 2
+
+
+def preset_maps(width, height, profile):
+    camera, distortion, projection, virtual_width = _preset_projection(width, height, profile)
+    superview = profile.preset == "gopro_hero10_superview"
     maps = cv2.fisheye.initUndistortRectifyMap(camera, distortion, np.eye(3), projection,
                                             (width, height), cv2.CV_32FC1)
     if not superview:

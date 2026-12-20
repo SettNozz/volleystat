@@ -207,6 +207,11 @@ class CourtSetup:
     net_x_right: Optional[float] = None
     updated_at: float = field(default_factory=time.time)
     note: str = ""
+    # Both tape ends: a camera that is not level sees them at different heights.
+    net_line_points: Optional[List[List[float]]] = None
+    # Corners drawn on a lens-corrected image are only valid for that correction.
+    lens_correction: Optional[Dict[str, Any]] = None
+    lens_profile_sha256: Optional[str] = None
 
     def __post_init__(self) -> None:
         self.name = str(self.name).strip()
@@ -220,6 +225,14 @@ class CourtSetup:
         self.frame_height = float(self.frame_height)
         if self.frame_width <= 0 or self.frame_height <= 0:
             raise CourtSetupError("frame size must be positive")
+        if self.net_line_points is not None:
+            try:
+                tape = sorted([float(x), float(y)] for x, y in self.net_line_points)
+            except (TypeError, ValueError) as exc:
+                raise CourtSetupError("net tape needs two [x, y] points") from exc
+            if len(tape) != 2 or not np.all(np.isfinite(tape)) or tape[0][0] == tape[1][0]:
+                raise CourtSetupError("net tape needs two distinct finite points")
+            self.net_line_points = tape
 
     def corners_for(self, width: float, height: float) -> List[Point]:
         return scale_corners(
@@ -232,7 +245,7 @@ class CourtSetup:
         return homography_from_corners(self.corners_for(width, height))
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data = {
             "id": self.id,
             "name": self.name,
             "court_corners": self.court_corners,
@@ -244,6 +257,10 @@ class CourtSetup:
             "updated_at": round(float(self.updated_at), 3),
             "note": self.note,
         }
+        for key in ("net_line_points", "lens_correction", "lens_profile_sha256"):
+            if getattr(self, key) is not None:
+                data[key] = getattr(self, key)
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CourtSetup":
@@ -258,6 +275,9 @@ class CourtSetup:
             net_x_right=_optional_float(data.get("net_x_right")),
             updated_at=float(data.get("updated_at") or time.time()),
             note=str(data.get("note") or ""),
+            net_line_points=data.get("net_line_points"),
+            lens_correction=data.get("lens_correction"),
+            lens_profile_sha256=data.get("lens_profile_sha256"),
         )
 
 
