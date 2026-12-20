@@ -64,6 +64,11 @@ semantics, with one host-memory bridge before CUDA correction. They still avoid
 CPU RGB remapping, RGB conversion and the old raw encoder input pipe. The
 compatibility bridge is explicit in provenance as `ffmpeg_nvdec_host_bridge`.
 
+Joined camera chapters may contain a sub-frame timestamp step at the join. The
+device path checks decoded frames against the demuxed packet timestamps, so a
+lost or reordered frame still fails. Total drift from the constant output rate
+may reach 0.1 s or two frames, the same limit as the final duration check.
+
 Both HERO10 presets use this GPU path for every HyperSmooth selection. Supported
 8-bit 4:2:0 formats include limited-range `yuv420p`, full-range `yuvj420p`, and
 `nv12`. Full-range HEVC uploads therefore use NVDEC/CUDA/NVENC automatically.
