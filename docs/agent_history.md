@@ -4,7 +4,7 @@ Moved verbatim from `AGENTS.md` on 2026-11-08 to keep the always-loaded agent
 context small. Rules and caveats here still apply to their subsystems; code,
 CLI `--help`, tests and config override prose when they disagree.
 
-Sections: Human contact-author annotation (2026-10-31); Human contact-author benchmark (2026-10-31); OSNet/temporal author follow-up and unseen-video inference; Per-player contacts (2026-10-30); Offline pose completion pilot (2026-10-30); Isolated contact-author learning (2026-10-30); Volleyball contact lab (2026-10-30); P4 case corrections (2026-10-30); Experimental people masks; Archived research (2026-10-30); Dense contact spotting and constrained decoding (2026-10-27); Expanded contact-author/type experiments (2026-11-06); Persistent player identity pilot (2026-10-29); Main-workflow player identity (user-requested adoption); Model-output capture and replay (2026-10-30).
+Sections: Human contact-author annotation (2026-10-31); Human contact-author benchmark (2026-10-31); OSNet/temporal author follow-up and unseen-video inference; Per-player contacts (2026-10-30); Offline pose completion pilot (2026-10-30); Isolated contact-author learning (2026-10-30); Volleyball contact lab (2026-10-30); P4 case corrections (2026-10-30); Experimental people masks; Archived research (2026-10-30); Dense contact spotting and constrained decoding (2026-10-27); Expanded contact-author/type experiments (2026-11-06); Persistent player identity pilot (2026-10-29); Main-workflow player identity (user-requested adoption); Model-output capture and replay (2026-10-30); Rally-lineup roster (2026-12-20).
 
 ## Human contact-author annotation (2026-10-31)
 
@@ -932,3 +932,22 @@ paths and experiment history: `docs/agent_history.md` and the linked docs.
   `label_source: "model"`, `verified: false`; nothing is promoted into a dataset
   automatically. See `docs/contact_review_workflow.md`.
 
+## Rally-lineup roster (2026-12-20)
+
+- User decision: rally lineups are the default roster. `rally_lineup_v1` replaces
+  the v5 IDs after the final rallies; v5 + `presence_handoff_v1` is the fallback.
+  Rules set by the user: search for six (five only in training games), no
+  substitution during a rally, only a player of the lineup can leave it, after a
+  side switch show whoever is nearer the camera, use jersey numbers where a shirt
+  has one (opt-in, OCR takes minutes).
+- Cause of the extra P8 in `GX020431`: presence pairing accepted an opponent seen
+  in 13% of the claimed time. `plausible_lineup` now also protects the fallback.
+- Poses are renumbered by the player cap between the two passes. The rally pass
+  finds embeddings by pose object and writes current `frame:index` keys; do not
+  reuse keys of the first pass.
+- Rejected: vetoing IDs by court side (removes real blockers at the net); cleaning
+  galleries by jersey number; numbers that name a box without appearance.
+- Development videos: `iKhVYAof2as_4k`, `7YnJlvChSzw_4k`, `GX020431`,
+  `ydMZdynFv98_4k`, `LdOghv6rt_4_4k`, `QhqMwaCf8iw_4k`, `X6JdbC8SM_U_4k`. Numbers
+  and limits: `docs/player_identity_workflow.md`. Comparison script and output:
+  `results/rally_lineup_roster_20261220_v1`.

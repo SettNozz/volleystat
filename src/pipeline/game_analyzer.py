@@ -122,7 +122,7 @@ class GameAnalyzer(
         enable_player_identity: bool = True,
         player_identity_side: str = "b",
         player_identity_seed: Optional[str] = None,
-        player_identity_method: str = "roster-discovery",
+        player_identity_method: str = "rally-lineup",
         enable_player_substitutions: bool = True,
         player_reid_assets: Optional[str] = None,
         player_reid_device: str = "auto",
@@ -192,8 +192,8 @@ class GameAnalyzer(
             raise ValueError("player_reid_device must be auto, cpu or cuda")
         self.player_identity_side = player_identity_side
         self.player_identity_seed = player_identity_seed
-        if player_identity_method not in {"roster-discovery", "seed-frame"}:
-            raise ValueError("player_identity_method must be roster-discovery or seed-frame")
+        if player_identity_method not in {"rally-lineup", "roster-discovery", "seed-frame"}:
+            raise ValueError("player_identity_method must be rally-lineup, roster-discovery or seed-frame")
         self.player_identity_method = player_identity_method
         self.enable_player_substitutions = bool(enable_player_substitutions)
         self.player_reid_assets = player_reid_assets

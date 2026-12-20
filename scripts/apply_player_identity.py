@@ -118,6 +118,16 @@ def add_player(args):
                       'initial_verified':payload['initial']['verified'],'output':str(args.output.resolve())}),flush=True)
 
 
+def saved_calibration(annotations):
+    """Court divider of the saved analysis, in the pixels of its poses."""
+    from types import SimpleNamespace
+    from src.tracking.court_setups import homography_from_corners
+    corners=annotations.get('court_corners')
+    return SimpleNamespace(net_floor_left=annotations.get('net_floor_left'),net_floor_right=annotations.get('net_floor_right'),
+                           homography=homography_from_corners(corners) if corners else None,
+                           frame_width=annotations['frame_width'],frame_height=annotations['frame_height'])
+
+
 def apply(args):
     if args.output.exists():
         raise FileExistsError('Output directory exists; choose a fresh versioned result')
@@ -149,6 +159,7 @@ def apply(args):
         analyzer.player_identity_side=args.side
         analyzer.player_identity_seed=str(args.seed) if args.seed else None
         analyzer.player_identity_method=args.method
+        analyzer.calibration=saved_calibration(annotations)
         analyzer.enable_player_substitutions=not args.no_substitutions
         analyzer.player_reid_assets=str(args.assets) if args.assets else None
         analyzer.player_reid_device=args.device
@@ -218,8 +229,9 @@ def main():
     replay.add_argument('--output',type=Path,required=True)
     replay.add_argument('--seed',type=Path)
     replay.add_argument('--side',choices=('a','b'),default='b')
-    replay.add_argument('--method',choices=('roster-discovery','seed-frame'),default='roster-discovery',
-                        help='roster-discovery (default) finds the constant players from tracklets of the whole video; '
+    replay.add_argument('--method',choices=('rally-lineup','roster-discovery','seed-frame'),default='rally-lineup',
+                        help='rally-lineup (default) finds six players of every rally, substitutions and side switches; '
+                             'roster-discovery finds the constant players from tracklets of the whole video; '
                              'seed-frame is the older tracker started from one complete frame')
     replay.add_argument('--assets',type=Path)
     replay.add_argument('--device',choices=('auto','cpu','cuda'),default='auto')

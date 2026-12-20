@@ -8,8 +8,8 @@ from src.tracking.player_identity_workflow import _write_predictions
 from src.tracking.player_roster_discovery import (
     RosterDiscoveryParameters, assign_roster, discover_roster, name_left_to_right)
 from src.tracking.player_substitutions import (
-    SubstitutionParameters, active_intervals, apply_substitutions, pair_lineup_changes, presence_stints,
-    rally_spans)
+    SubstitutionParameters, active_intervals, apply_substitutions, pair_lineup_changes, plausible_lineup,
+    presence_stints, rally_spans)
 
 FPS = 5.
 PARAMETERS = RosterDiscoveryParameters()
@@ -169,3 +169,36 @@ def test_player_lineup_lists_court_time_and_changes_for_statistics():
     assert lineup['P2'] == {'role': 'starter', 'intervals': [[0, 999]], 'on_court_seconds': 100, 'changes': []}
     assert [(c['direction'], c['other']) for c in lineup['P1']['changes']] == [('out', 'P7'), ('in', 'P7')]
     assert player_lineup({'player_identity': {}}) == {}
+
+
+def change(player_out, player_in, low, high):
+    return {'player_out': player_out, 'player_in': player_in, 'window': [low, high], 'frame': low}
+
+
+STARTERS = [f'P{i}' for i in range(1, 7)]
+
+
+def test_opponent_seen_now_and_then_is_not_a_substitution():
+    """A short stint at the net must not put somebody on court from frame 0."""
+    frames = range(1500)
+    assigned = {'P1': range(500), 'S': range(495, 1500),
+                'X': [f for f in frames if f % 10 == 0 or 1200 <= f < 1290], 'Y': range(1285, 1500)}
+    events = [change('P1', 'S', 495, 500), change('X', 'Y', 1285, 1290)]
+    kept, rejected = plausible_lineup(events, assigned, frames, STARTERS, 6, FPS, SUBS)
+    assert kept == events[:1]
+    assert [(r['person'], r['reason']) for r in rejected] == [('X', 'rarely_on_court')]
+
+
+def test_only_a_person_in_the_lineup_can_leave_it():
+    frames = range(1500)
+    assigned = {'X': range(1000), 'Y': range(995, 1500)}
+    kept, rejected = plausible_lineup([change('X', 'Y', 995, 1000)], assigned, frames, STARTERS, 6, FPS, SUBS)
+    assert kept == [] and rejected[0]['reason'] == 'lineup_full'
+
+
+def test_unrostered_starter_fits_when_a_roster_player_enters_later():
+    """P1 has the longer presence but comes on for S, who started."""
+    frames = range(1500)
+    events = [change('S', 'P1', 495, 500)]
+    assigned = {'S': range(500), 'P1': range(495, 1500)}
+    assert plausible_lineup(events, assigned, frames, STARTERS, 6, FPS, SUBS) == (events, [])

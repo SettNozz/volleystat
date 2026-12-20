@@ -15,7 +15,10 @@ video itself:
    time form one substitution, paired one-to-one by time. A pair whose whole
    crossing window lies inside one rally is rejected: play cannot pause for a
    substitution.
-4. A substitute who takes part in a substitution gets the next free roster
+4. The resulting lineup must be possible. Everyone in a substitution must be
+   seen in most of the time they are claimed to be on court, only a person
+   already in the lineup can leave it, and the lineup never exceeds its size.
+5. A substitute who takes part in a substitution gets the next free roster
    ID (P7, P8, ...). Everyone involved is limited to the frames between their
    own substitutions, so a player on the bench cannot lend their ID to the
    person who replaced them. Everybody else is assigned exactly as before.
@@ -56,6 +59,10 @@ class SubstitutionParameters:
     # Both players are visible while they cross; each keeps their ID this long
     # around their own exit/entry.
     interval_padding_seconds: float = 3.
+    # A person must have an assigned box in at least this share of the frames
+    # between their own substitutions. An opponent seen at the net now and then
+    # otherwise becomes a player for the whole video.
+    on_court_presence_min: float = .5
 
     def to_dict(self):
         return asdict(self)
@@ -204,6 +211,57 @@ def active_intervals(events, first_frame: int, last_frame: int, padding: int) ->
     return intervals
 
 
+def _starts_on_court(pid, events):
+    """Whether the first substitution of this person takes them off court."""
+    first = next((e for e in events if pid in (e['player_in'], e['player_out'])), None)
+    return first is None or first['player_out'] == pid
+
+
+def _on_court_presence(pid, intervals, assigned, frame_numbers):
+    """Share of processed frames in the claimed intervals that hold the person."""
+    processed = [f for f in frame_numbers if _inside(f, intervals[pid])]
+    seen = set(assigned.get(pid, ()))
+    return sum(f in seen for f in processed)/max(1, len(processed))
+
+
+def plausible_lineup(events, assigned: dict, frame_numbers, starters, max_on_court: int, fps: float,
+                     parameters: SubstitutionParameters = SubstitutionParameters()):
+    """Keep only substitutions that give a possible lineup; returns (events, rejected).
+
+    ``starters`` are the roster people who may be on court from the first frame.
+    A substitution swaps one for one, so the lineup keeps its starting size:
+    everyone whose first change is an exit must already fit into it. People are
+    removed one at a time, least present first, because every removal changes
+    the claimed intervals of the others.
+    """
+    events, rejected = list(events), []
+    frame_numbers = sorted(frame_numbers)
+    starters = set(starters)
+    padding = round(parameters.interval_padding_seconds*fps)
+    while events:
+        intervals = active_intervals(events, frame_numbers[0], frame_numbers[-1], padding)
+        presence = {pid: _on_court_presence(pid, intervals, assigned, frame_numbers) for pid in intervals}
+        worst = min(presence, key=lambda pid: (presence[pid], str(pid)))
+        reason = 'rarely_on_court'
+        if presence[worst] >= parameters.on_court_presence_min:
+            extra = [pid for pid in intervals if pid not in starters and _starts_on_court(pid, events)]
+            size = sum(_starts_on_court(pid, events) for pid in starters)+len(extra)
+            if size <= max_on_court or not extra:
+                break
+            worst = min(extra, key=lambda pid: (presence[pid], str(pid)))
+            reason = 'lineup_full'
+        kept = []
+        for event in events:
+            if worst in (event['player_in'], event['player_out']):
+                rejected.append({'player_in': event['player_in'], 'player_out': event['player_out'],
+                                 'window': event['window'], 'reason': reason, 'person': worst,
+                                 'on_court_presence': round(presence[worst], 3)})
+            else:
+                kept.append(event)
+        events = _consistent(kept, rejected)
+    return events, rejected
+
+
 def _next_number(ids):
     numbers = [int(match.group(1)) for pid in ids if (match := re.fullmatch(r'P(\d+)', str(pid)))]
     return max(numbers, default=len(ids))+1
@@ -219,7 +277,8 @@ def _assigned_frames(predictions, ids):
 
 
 def detect_substitutions(context: dict, spans, fps: float,
-                         parameters: SubstitutionParameters = SubstitutionParameters()) -> dict:
+                         parameters: SubstitutionParameters = SubstitutionParameters(),
+                         max_on_court: int = 6) -> dict:
     """Substitution events and the extended roster; nothing is written."""
     frames, features = context['frames'], context['features']
     found, roster = context['found'], context['roster']
@@ -245,8 +304,14 @@ def detect_substitutions(context: dict, spans, fps: float,
                                 cohort=cohort)
     ids = [person['player_id'] for person in people]
     frame_numbers = [frame['f'] for frame in frames]
-    stints = presence_stints(_assigned_frames(provisional, ids), frame_numbers, fps, parameters)
+    assigned = _assigned_frames(provisional, ids)
+    stints = presence_stints(assigned, frame_numbers, fps, parameters)
     events, rejected = pair_lineup_changes(stints, spans, fps, parameters)
+    # A person introduced later by a confirmed roster file does not start.
+    available = context.get('available') or {}
+    starters = [pid for pid in taken if available.get(pid) is None or available[pid] <= min(frame_numbers)]
+    events, impossible = plausible_lineup(events, assigned, frame_numbers, starters, max_on_court, fps, parameters)
+    rejected = impossible+rejected
     result['rejected'] = rejected
     result['stints'] = stints
     if not events:
@@ -265,6 +330,8 @@ def detect_substitutions(context: dict, spans, fps: float,
     for item in rejected:
         item['player_in'] = names.get(item['player_in'], item['player_in'])
         item['player_out'] = names.get(item['player_out'], item['player_out'])
+        if 'person' in item:
+            item['person'] = names.get(item['person'], item['person'])
     substitutes = []
     for name, candidate in zip(temporary, candidates):
         if name not in names:
@@ -297,7 +364,8 @@ def apply_substitutions(annotations: list[dict], report: dict, context: dict, ra
     name a player who is off court at that frame.
     """
     spans = rally_spans(rallies)
-    found = detect_substitutions(context, spans, fps, parameters)
+    found = detect_substitutions(context, spans, fps, parameters,
+                                 max_on_court=report.get('max_on_court') or 6)
     block = {'method': METHOD, 'parameters': parameters.to_dict(), 'rally_spans': len(spans),
              'candidates': found['candidates'], 'events': found['events'], 'rejected': found['rejected'][:50],
              'label_source': 'model', 'verified': False}
@@ -396,12 +464,14 @@ def player_lineup(stats: dict) -> dict:
     identity = stats.get('player_identity') or {}
     block = identity.get('substitutions') or {}
     events = block.get('events') or []
-    if block.get('status') != 'completed' or not events:
+    on_court = block.get('lineup') or block.get('on_court') or {}
+    # A side switch changes the lineup without any substitution.
+    if block.get('status') != 'completed' or not (events or on_court):
         return {}
     fps = float(stats.get('fps') or 30.)
-    last = max(int(stats.get('total_frames') or 0)-1, max(e['window'][1] for e in events))
-    substitutes = {p['player_id'] for p in block.get('players') or []}
-    on_court = block.get('on_court') or {}
+    last = max([int(stats.get('total_frames') or 0)-1, *(e['window'][1] for e in events),
+                *(run[0] for runs in on_court.values() for run in runs)])
+    substitutes = {p['player_id'] for p in block.get('players') or [] if p.get('source') != 'side_switch'}
     lineup = {}
     for pid in identity.get('gallery_keys') or {}:
         intervals = [[int(a), min(int(b), last)] for a, b in on_court.get(pid, [[0, last]])]
