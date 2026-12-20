@@ -62,6 +62,7 @@ from src.viewer_app.court_correction import (
 )
 from src.viewer_app.media import _stream_video, _decode_thumbnail, _decode_player_portrait
 from src.viewer_app.uploads import UploadError, find_existing_upload, store_upload
+from src.viewer_app.vertical_exports import export_state, start_export
 from src.video.lens_correction import LensCorrection, prepare_video, rectify_frame
 from src.video.lens_profiles import calibration_data as lens_calibration_data
 
@@ -1038,6 +1039,42 @@ def original_video():
 _THUMB_CACHE_SIZE = 256
 _thumb_cache: "OrderedDict[tuple, bytes]" = OrderedDict()
 _thumb_lock = threading.Lock()
+
+
+@app.route("/api/vertical_export/<job_id>", methods=["POST"])
+def vertical_export(job_id):
+    """Start a 9:16 ball-following clip of one rally; returns its state."""
+    job = _get_job(job_id)
+    if not job or job["status"] != "done":
+        return jsonify({"error": "Result not found"}), 404
+    original = job.get("original_video_path")
+    source = _resolve_video_path(original) if original else None
+    if source is None or not source.is_file():
+        return jsonify({"error": "The original video is not available"}), 409
+    try:
+        with open(job["stats_path"], encoding="utf-8") as f:
+            stats = _prepare_viewer_stats(json.load(f))
+        payload = request.get_json(silent=True) or {}
+        state = start_export(job["annotations_path"], source, stats, payload.get("rally"))
+    except (ValueError, KeyError) as error:
+        return jsonify({"error": str(error)}), 400
+    except OSError:
+        return jsonify({"error": "Saved analysis is not readable"}), 409
+    return jsonify(state)
+
+
+@app.route("/api/vertical_export/<job_id>/<export_id>")
+def vertical_export_state(job_id, export_id):
+    state = export_state(export_id)
+    return jsonify(state) if state else (jsonify({"error": "Export not found"}), 404)
+
+
+@app.route("/api/vertical_export/<job_id>/<export_id>/file")
+def vertical_export_file(job_id, export_id):
+    state = export_state(export_id)
+    if not state or state["status"] != "done" or not Path(state["path"]).is_file():
+        return "Export not found", 404
+    return send_file(state["path"], mimetype="video/mp4", as_attachment=True)
 
 
 @app.route("/api/player-portrait/<job_id>/<player_id>")

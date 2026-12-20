@@ -824,4 +824,5 @@ window.addEventListener('team-names-changed', () => {
   redraw();
 });
 initPlayerHighlights();
+initVerticalExport();
 showPage(INITIAL_PAGE);

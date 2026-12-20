@@ -33,6 +33,7 @@ python analyze_video.py --help
 python viewer.py            # http://localhost:5050
 python scripts/interactive_court_calibration.py -i "C:\path\game.webm"
 python scripts/run_sam_net_detection.py --video game.webm --calibration court_calibration.json --validate
+python scripts/export_vertical_video.py results\game\game_annotations.json   # 9:16 ball-following clip, no inference
 ```
 
 Key options (verify exact arguments with `--help` before any long job): `--ball-ensemble`, `--ball-imgsz N`, `--no-ball-dp`, `--ball-reconstruction off|conservative|contact-aware|flight-aware|compare`, `--reconstruction-contacts <JSON>`, `--reconstruction-affects-fsm`, `--ball-smooth N|light|moderate|strong|off`, `--no-static-suppression`, `--no-net-detection`, `--match-config <JSON>`, `--no-model-registry`, `--contact-spotter <CKPT>`, `--no-contact-side`, `--no-player-identity`, `--player-identity-side a|b`, `--player-identity-seed <JSON>`, `--player-identity-method roster-discovery|seed-frame`, `--no-player-substitutions`, `--player-reid-assets <DIR>`, `--player-reid-device auto|cpu|cuda`, `--no-model-prefetch`, `--no-video`.
