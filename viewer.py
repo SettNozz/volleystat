@@ -64,7 +64,7 @@ from src.viewer_app.media import _stream_video, _decode_thumbnail, _decode_playe
 from src.viewer_app.uploads import UploadError, find_existing_upload, store_upload
 from src.viewer_app.vertical_exports import export_state, start_export
 from src.video.lens_correction import LensCorrection, prepare_video, rectify_frame
-from src.video.lens_profiles import calibration_data as lens_calibration_data
+from src.video.lens_profiles import calibration_data as lens_calibration_data, preset_focal
 
 app = Flask(__name__, template_folder="viewer/templates", static_folder="viewer/static")
 # Jinja caches compiled templates in memory, so UI edits need a server restart
@@ -410,9 +410,11 @@ def analysis_calibration():
         if setup:
             source = setup.to_dict()
         profile_sha = lens_calibration_data()[1] if lens.enabled and lens.preset != "manual" else None
-        if lens.enabled and (source.get("lens_correction") != lens.to_dict() or
-                             source.get("lens_profile_sha256") != profile_sha):
-            # Saved raw-image geometry is not a calibration of this corrected view.
+        wrong_lens = bool(source) and (
+            source.get("lens_correction") != (lens.to_dict() if lens.enabled else None)
+            or source.get("lens_profile_sha256") != profile_sha)
+        if wrong_lens:
+            # Geometry drawn on raw pixels does not fit a corrected view, or vice versa.
             source = {}
         sw, sh = source.get("frame_width", 3840), source.get("frame_height", 2160)
         corners = source.get("court_corners")
@@ -436,6 +438,8 @@ def analysis_calibration():
             last_second=last_second,
             lens_correction=lens.to_dict() if lens.enabled else None,
             lens_profile_sha256=profile_sha,
+            lens_focal_px=preset_focal(width, height, lens) if profile_sha else None,
+            setup_rejected=bool(setup) and wrong_lens,
             court_corners=scale_corners(corners, (sw, sh), (width, height)) if corners else None,
             net_tape=[
                 [width * (left / sw if left is not None else .15),
@@ -443,7 +447,8 @@ def analysis_calibration():
                 [width * (right / sw if right is not None else .85),
                  height * (right_y / sh if right_y is not None else .30)],
             ],
-            setups=[{"id": item.id, "name": item.name} for item in _setup_store().load()],
+            setups=[{"id": item.id, "name": item.name, "lens_correction": item.lens_correction}
+                    for item in _setup_store().load()],
         )
     except cv2.error:
         app.logger.exception("Could not decode or encode calibration preview")
@@ -907,6 +912,19 @@ def _court_state(job: dict, payload: dict) -> dict:
     }
 
 
+def _setup_details(job: dict, payload: dict) -> dict:
+    """Tape slope and lens binding of a result, for saving it as a setup."""
+    details = {}
+    ends = payload.get("net_tape_endpoint_y")
+    if ends and payload.get("net_x_left") is not None and payload.get("net_x_right") is not None:
+        details["net_line_points"] = [[payload["net_x_left"], ends[0]], [payload["net_x_right"], ends[1]]]
+    calibration = Path(job["annotations_path"]).with_name("court_calibration.json")
+    if calibration.is_file():
+        source = json.loads(calibration.read_text(encoding="utf-8"))
+        details.update({key: source.get(key) for key in ("lens_correction", "lens_profile_sha256")})
+    return details
+
+
 @app.route("/api/court/<job_id>", methods=["GET", "PUT"])
 def court_correction(job_id):
     """Read or save a per-result court correction from the viewer.
@@ -953,6 +971,7 @@ def court_correction(job_id):
                 net_y=payload.get("net_y"),
                 net_x_left=payload.get("net_x_left"),
                 net_x_right=payload.get("net_x_right"),
+                **_setup_details(job, payload),
             ))
             payload["court_setup_id"] = setup.id
             payload["court_setup_name"] = setup.name
@@ -1001,6 +1020,7 @@ def court_setups():
 
     data = request.get_json(silent=True) or {}
     try:
+        lens = LensCorrection.from_dict(data.get("lens_correction"))
         setup = store.save(CourtSetup(
             name=data.get("name", ""),
             court_corners=data.get("court_corners"),
@@ -1011,6 +1031,9 @@ def court_setups():
             net_x_left=data.get("net_x_left"),
             net_x_right=data.get("net_x_right"),
             note=str(data.get("note") or ""),
+            net_line_points=data.get("net_line_points"),
+            lens_correction=lens.to_dict() if lens.enabled else None,
+            lens_profile_sha256=data.get("lens_profile_sha256") if lens.enabled else None,
         ))
     except (CourtSetupError, TypeError, ValueError) as exc:
         return jsonify({"error": str(exc)}), 400

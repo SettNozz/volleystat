@@ -69,6 +69,18 @@ button:disabled { background: var(--border); color: var(--muted); cursor: not-al
 .card:has(#calibrationEditor:not([hidden])) { max-width: 1100px; }
 .calibration-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
 .calibration-toolbar button, .calibration-toolbar select { width: auto; margin: 0; }
+.calibration-toolbar label { margin: 0; }
+.calibration-toolbar input[type=text] { flex: 1 1 200px; width: auto; }
+.calibration-steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; padding: 0; list-style: none; }
+.calibration-steps li { flex: 1 1 150px; }
+.calibration-steps button { margin: 0; padding: 10px 12px; text-align: left; background: var(--bg); color: var(--muted); border: 1px solid var(--border); font-size: 13px; }
+.calibration-steps button:hover { border-color: var(--primary); }
+.calibration-steps button[aria-current=step] { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-dark); }
+.calibration-toolbar button.secondary { background: var(--bg); color: var(--ink); border: 1px solid var(--border); }
+.calibration-toolbar button.secondary:hover { border-color: var(--primary); }
+.calibration-toolbar button.secondary:disabled { color: var(--muted); border-color: var(--border); }
+.calibration-nav { justify-content: space-between; }
+.calibration-toolbar[hidden] { display: none; }
 .calibration-stage { position: relative; }
 .calibration-stage img { display: block; width: 100%; }
 .calibration-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
@@ -152,15 +164,32 @@ button.link-button:hover { background: none; }
     <p class="hint" id="calibrationStatus" role="status"></p>
     <section id="calibrationEditor" hidden aria-label="Court and net calibration">
       <div class="calibration-toolbar">
-        <select id="calibrationSetup" aria-label="Starting calibration"></select>
-        <select id="calibrationMode" aria-label="Edit mode">
-          <option value="lines">Court lines</option>
-          <option value="corners">Court corners</option>
-          <option value="net">Net tape</option>
-        </select>
-        <button type="button" id="resetCalibration">Reset edits</button>
-        <button type="button" id="cancelCalibration">Use automatic settings</button>
+        <label for="calibrationSetup">Preset</label>
+        <select id="calibrationSetup"></select>
+        <button type="button" class="secondary" id="resetCalibration">Reset edits</button>
+        <button type="button" class="secondary" id="cancelCalibration">Use automatic settings</button>
       </div>
+      <ol class="calibration-steps" aria-label="Calibration steps">
+        <li><button type="button" id="calibrationStep1">1. Court lines</button></li>
+        <li><button type="button" id="calibrationStep2">2. Net tape</button></li>
+        <li><button type="button" id="calibrationStep3">3. Check &amp; save preset</button></li>
+      </ol>
+      <div class="calibration-toolbar" id="calibrationCourtTools">
+        <label for="calibrationMode">Edit</label>
+        <select id="calibrationMode">
+          <option value="lines">Side lines</option>
+          <option value="corners">Corners</option>
+        </select>
+        <label for="calibrationAutoSide">Build automatically</label>
+        <select id="calibrationAutoSide">
+          <option value="far" selected>Far side</option>
+          <option value="near">Near side</option>
+          <option value="left">Left side</option>
+          <option value="right">Right side</option>
+          <option value="none">Nothing — place all four</option>
+        </select>
+      </div>
+      <p class="hint" id="calibrationHint" role="status" style="margin-bottom:10px"></p>
       <div class="calibration-stage">
         <img id="calibrationImage" alt="Preview frame from the selected video">
         <canvas id="calibrationCanvas" aria-label="Drag handles to adjust court and net tape"></canvas>
@@ -173,7 +202,16 @@ button.link-button:hover { background: none; }
         <input type="number" id="previewTime" aria-label="Preview time in seconds" min="0" step="any" value="0">
         <button type="button" id="seekCalibration">Show frame (seconds)</button>
       </div>
-      <p class="hint" id="calibrationHint"></p>
+      <div class="calibration-toolbar" id="calibrationSaveTools" hidden>
+        <label for="calibrationPresetName">Preset name</label>
+        <input type="text" id="calibrationPresetName" maxlength="80" placeholder="Hall and camera position">
+        <button type="button" id="saveCalibrationPreset">Save preset</button>
+        <span class="hint" id="calibrationPresetStatus" role="status" style="margin:0"></span>
+      </div>
+      <div class="calibration-toolbar calibration-nav">
+        <button type="button" class="secondary" id="calibrationBack">Back</button>
+        <button type="button" id="calibrationNext">Next</button>
+      </div>
     </section>
 
     <label for="ballReconstruction">Ball gap reconstruction</label>

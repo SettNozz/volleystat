@@ -22,14 +22,29 @@ const uploadCalibration = (() => {
     const keys = new Set([...Object.keys(left || {}), ...Object.keys(right || {})]);
     return [...keys].every(key => left?.[key] === right?.[key]);
   };
+  const autoSide = el('calibrationAutoSide');
+  const stepButtons = [1, 2, 3].map(number => el('calibrationStep' + number));
+  const back = el('calibrationBack'), next = el('calibrationNext');
+  const presetName = el('calibrationPresetName'), presetStatus = el('calibrationPresetStatus');
+  const savePreset = el('saveCalibrationPreset');
   let lastSecond = null;
   let original, edit, anchors, drag, path, pending;
+  let setups = [];
+  // Workflow: 1 court lines, 2 net tape, 3 check and save.
+  let step = 1;
+  // The built side is estimated with an assumed `focal` length until the user
+  // places one more line across the court: `reference` = { depth, ends }.
+  // `court` is the solved floor plane while a side is built automatically.
+  let focal = null, lensFocal = null, reference = null, confirmed = false;
+  let court = null, unsolved = false;
   let requestNumber = 0;
 
   function close() {
     ++requestNumber;
     pending = false;
-    edit = original = drag = null;
+    edit = original = drag = court = null;
+    unsolved = false;
+    setStep(1);
     setPreviewTime(0);
     panel.hidden = true;
     hideLoupe();
@@ -49,10 +64,91 @@ const uploadCalibration = (() => {
     load({ keepEdits: true });
   }
 
+  function setStep(number) {
+    step = number;
+    drag = null;
+    hideLoupe();
+    stepButtons.forEach((button, i) => { button.ariaCurrent = i + 1 === step ? 'step' : null; });
+    el('calibrationCourtTools').hidden = step !== 1;
+    el('calibrationSaveTools').hidden = step !== 3;
+    back.disabled = step === 1;
+    next.hidden = step === 3;
+    next.textContent = step === 1 ? 'Next: net tape' : 'Next: check & save';
+    draw();
+  }
+
+  const editing = () => step === 1 ? mode.value : step === 2 ? 'net' : 'review';
+
+  // Index of the edge to compute, or null when all four are placed by hand.
+  // Corner order differs between calibrations, so sides are read off the image.
+  function missingEdge() {
+    const middle = (edge, axis) =>
+      edit.court_corners[edge][axis] + edit.court_corners[(edge + 1) % 4][axis];
+    const far = middle(0, 1) <= middle(2, 1) ? 0 : 2;
+    const left = middle(1, 0) <= middle(3, 0) ? 1 : 3;
+    return { far, near: 2 - far, left, right: 4 - left }[autoSide.value] ?? null;
+  }
+  // Fixed while editing: a dragged line must not change which side is which.
+  let missing = null;
+
+  // Re-reads the handles from the current outline without moving it.
+  function startLines() {
+    anchors = courtEdgeAnchors(edit.court_corners, canvas.width, canvas.height);
+    missing = missingEdge();
+    court = reference = null;
+    unsolved = false;
+    if (missing === null) return;
+    const length = missing % 2 ? 2 * COURT_HALF_L : 2 * COURT_HALF_W;
+    const depth = missing % 2 ? 2 * COURT_HALF_W : 2 * COURT_HALF_L;
+    const ends = [edit.court_corners[(missing + 1) % 4], edit.court_corners[missing]];
+    if (confirmed) {
+      reference = { depth, ends: [0.2, 0.8].map(t => ends[0].map((v, i) => v + t * (ends[1][i] - v))) };
+      court = solveCourtFromReference(anchors, missing, depth, reference.ends);
+    } else {
+      focal = fitCourtFocal(anchors, missing, canvas.width, canvas.height,
+        [{ x: 0, depth, at: ends[0] }, { x: length, depth, at: ends[1] }]) || typicalFocal();
+      court = solveCourtFromThreeSides(anchors, missing, focal, canvas.width, canvas.height);
+    }
+  }
+
+  // Typical lenses: 80 degrees across, or 110 for a corrected wide image.
+  const typicalFocal = () => lensFocal || canvas.width * (edit.lens_correction ? 0.35 : 0.6);
+
+  function buildMissingSide() {
+    if (missing === null) {
+      edit.court_corners = cornersFromEdgeAnchors(anchors, edit.court_corners);
+      confirmed = true;
+      return;
+    }
+    const w = canvas.width, h = canvas.height;
+    if (reference) {
+      court = solveCourtFromReference(anchors, missing, reference.depth, reference.ends);
+    } else {
+      court = solveCourtFromThreeSides(anchors, missing, focal, w, h);
+      // The assumed lens may not fit these lines; take the nearest one that can.
+      for (let i = 1; i <= 60 && !court; i++) {
+        for (const factor of [1.04 ** i, 1.04 ** -i]) {
+          court = solveCourtFromThreeSides(anchors, missing, focal * factor, w, h);
+          if (court) { focal *= factor; break; }
+        }
+      }
+    }
+    unsolved = !court;
+    if (court) edit.court_corners = court.corners;
+  }
+
+  // `start`: 'preset' was confirmed by the user, 'default' may belong to
+  // another camera, 'none' is only a placeholder outline.
+  let start = 'none';
   function reset() {
     edit = structuredClone(original);
-    anchors = courtEdgeAnchors(edit.court_corners, canvas.width, canvas.height);
+    confirmed = start === 'preset';
     drag = null;
+    startLines();
+    if (start === 'none' && missing !== null) {
+      focal = typicalFocal();
+      buildMissingSide();
+    }
     draw();
   }
 
@@ -99,9 +195,10 @@ const uploadCalibration = (() => {
       setPreviewTime(seconds);
       path = selectedPath;
       if (!keepEdits) {
-        setup.replaceChildren(new Option('Default calibration', ''));
-        for (const item of data.setups) setup.add(new Option(item.name, item.id));
-        setup.value = setupId;
+        showSetups(data.setups, setupId);
+        presetStatus.textContent = '';
+        lensFocal = data.lens_focal_px || null;
+        start = !data.court_corners ? 'none' : setupId ? 'preset' : 'default';
         original = {
           frame_width: w, frame_height: h,
           lens_correction: data.lens_correction || null,
@@ -113,7 +210,11 @@ const uploadCalibration = (() => {
             : data.net_tape,
         };
         reset();
-        status.textContent = data.court_corners ? '' : 'No saved court found. Align the starting outline before analyzing.';
+        // A chosen preset is complete: go straight to the check.
+        setStep(setupId && data.court_corners ? 3 : 1);
+        status.textContent = data.setup_rejected
+          ? 'This preset was drawn with different lens settings. Match them or align the court again.'
+          : data.court_corners ? '' : 'No saved court found. Align the starting outline before analyzing.';
       } else {
         draw();
         status.textContent = '';
@@ -127,13 +228,40 @@ const uploadCalibration = (() => {
     }
   }
 
+  function showSetups(items, selected) {
+    setups = items;
+    setup.replaceChildren(new Option('Default calibration', ''));
+    for (const item of items) setup.add(new Option(item.name, item.id));
+    setup.value = selected;
+  }
+
   const netPoints = () => edit.net_tape;
 
-  function handles() {
-    if (mode.value === 'net') return netPoints();
-    if (mode.value === 'corners') return edit.court_corners;
-    return anchors.flat();
+  // Two handles on each line that can confirm the depth: either 3 m line or the
+  // built side. Spread out, as a low camera sees them a few pixels apart.
+  function referenceLines() {
+    const places = missing === null ? [] : missing % 2
+      ? [[2 * COURT_HALF_W, 0.2]]
+      : [[COURT_HALF_L - COURT_ATTACK_LINE, 0.1], [COURT_HALF_L + COURT_ATTACK_LINE, 0.3], [2 * COURT_HALF_L, 0.2]];
+    return places.map(([depth, share]) => ({
+      depth,
+      ends: reference?.depth === depth ? reference.ends
+        : [share, 1 - share].map(t => court?.point(court.baseLength * t, depth)),
+    })).filter(line => line.ends.every(Boolean));
   }
+
+  function handles() {
+    const current = editing();
+    if (current === 'review') return [];
+    if (current === 'net') return netPoints().map((at, index) => ({ at, index }));
+    if (current === 'corners') return edit.court_corners.map((at, index) => ({ at, index }));
+    return [
+      ...anchors.flatMap((points, edge) => edge === missing ? []
+        : points.map((at, end) => ({ at, edge, end }))),
+      ...referenceLines().flatMap(({ depth, ends }) => ends.map((at, end) => ({ at, depth, end, ends }))),
+    ];
+  }
+  const sameHandle = (a, b) => ['index', 'edge', 'end', 'depth'].every(key => a[key] === b[key]);
 
   // Draws the outline, guides, net tape and handles. `map` turns native frame
   // coordinates into the target canvas; the magnifier passes a zoomed map and
@@ -150,18 +278,26 @@ const uploadCalibration = (() => {
       ctx.lineWidth = 2 * unit;
       ctx.stroke();
     }
-    const valid = courtCornersAreConvex(edit.court_corners);
-    line([...edit.court_corners, edit.court_corners[0]], valid ? '#45ffc3' : '#ff6974');
+    const valid = courtCornersAreConvex(edit.court_corners) && !unsolved;
+    const outline = valid ? '#45ffc3' : '#ff6974';
+    if (editing() === 'lines' && missing !== null) {
+      const corner = i => edit.court_corners[(missing + i) % 4];
+      line([1, 2, 3, 4].map(corner), outline);
+      line([corner(0), corner(1)], outline, true);
+      if (unsolved) anchors.forEach((points, edge) => { if (edge !== missing) line(points, outline); });
+    } else {
+      line([...edit.court_corners, edit.court_corners[0]], outline);
+    }
     const guides = valid && courtGuideLines(edit.court_corners);
     if (guides) {
       for (const [name, segment] of Object.entries(guides)) {
-        if (name !== 'center_line') line(segment, '#fff', true);
+        if (name !== 'center_line' || step === 1) line(segment, '#fff', true);
       }
       // Show the same three segments that the completed analysis will draw.
       // The net handles remain in native image pixels; neither post detection
       // nor a second display coordinate system supplies their X coordinates.
       const [a, b] = guides.center_line;
-      if (Math.abs(b[0] - a[0]) > 1e-6) {
+      if (step !== 1 && Math.abs(b[0] - a[0]) > 1e-6) {
         const floorY = x => a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
         const floor = netPoints().map(([x]) => [x, floorY(x)]);
         const top = netPoints().reduce((sum, [, y]) => sum + y, 0) / 2;
@@ -172,9 +308,10 @@ const uploadCalibration = (() => {
         line(floor, '#ff00ff');
       }
     }
-    line(netPoints(), '#ffcb55');
-    const handleColor = mode.value === 'net' ? '#ffcb55' : '#45ffc3';
-    for (const [x, y] of handles().map(map)) {
+    if (step !== 1) line(netPoints(), '#ffcb55');
+    for (const handle of handles()) {
+      const [x, y] = map(handle.at);
+      const handleColor = editing() === 'net' ? '#ffcb55' : handle.depth ? '#fff' : '#45ffc3';
       ctx.beginPath();
       ctx.arc(x, y, 6 * unit, 0, 2 * Math.PI);
       ctx.setLineDash([]);
@@ -198,11 +335,19 @@ const uploadCalibration = (() => {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const valid = drawScene(ctx, p => p, Math.max(1, canvas.width / 900));
     if (loupeAt) drawLoupe(loupeAt);
-    hint.textContent = !valid ? 'Court edges cross. Adjust the handles before analyzing.' : {
-      lines: 'Drag either handle to rotate an edge. Drag between handles to move the whole edge.',
-      corners: 'Drag visible corners. Switch to Court lines for corners outside the frame.',
-      net: 'Drag each gold handle independently to match its end of the net tape. The floor divider follows the court centre line.',
-    }[mode.value];
+    const lines = 'Place two green handles on each line; drag between them to move the whole line. ';
+    hint.textContent = unsolved ? 'These three lines cannot form a court. Move the green handles onto the court lines.'
+      : !valid ? 'Court edges cross. Adjust the handles before analyzing.' : {
+        lines: missing === null ? lines
+          : lines + (confirmed ? 'The dashed side follows the line you placed across the court. '
+            : 'The dashed side is an estimate built from the other three. ') +
+            (missing % 2 ? 'Put its two white handles on the line to make it exact.'
+              : 'Put the two white handles of one line, a 3 m line or that side, on its paint to make it exact.'),
+        corners: 'Drag visible corners. Switch to Side lines for corners outside the frame.',
+        net: 'Drag each gold handle to its end of the net tape. The floor divider follows the court centre line. Net height comes from Net profile below.',
+        review: 'Check the court, 3 m lines and net against the picture. Save a preset to reuse this camera position, or start the analysis below.',
+      }[editing()];
+    savePreset.disabled = !valid;
   }
 
   // Magnifier: a native-resolution crop around the dragged handle (or a handle
@@ -268,9 +413,9 @@ const uploadCalibration = (() => {
   function nearestHandle(p) {
     const limit = 14 * canvas.width / canvas.getBoundingClientRect().width;
     let best = null, bestDistance = limit;
-    for (const q of handles()) {
-      const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
-      if (d < bestDistance) { best = q; bestDistance = d; }
+    for (const handle of handles()) {
+      const d = Math.hypot(p[0] - handle.at[0], p[1] - handle.at[1]);
+      if (d < bestDistance) { best = handle; bestDistance = d; }
     }
     return best;
   }
@@ -284,24 +429,21 @@ const uploadCalibration = (() => {
   canvas.addEventListener('pointerdown', event => {
     if (!edit || pending || drag || event.button !== 0) return;
     const p = point(event);
-    const limit = 14 * canvas.width / canvas.getBoundingClientRect().width;
     const distance = q => Math.hypot(p[0] - q[0], p[1] - q[1]);
-    let closest = limit;
-    handles().forEach((q, index) => {
-      const d = distance(q);
-      if (d < closest) {
-        closest = d;
-        drag = { index };
-      }
-    });
-    if (!drag && mode.value === 'lines') {
-      anchors.forEach(([a, b], edge) => {
+    let closest = 14 * canvas.width / canvas.getBoundingClientRect().width;
+    const handle = nearestHandle(p);
+    if (handle) drag = { handle };
+    if (!drag && editing() === 'lines') {
+      const segments = [
+        ...anchors.flatMap((ends, edge) => edge === missing ? [] : { ends, edge }), ...referenceLines()];
+      segments.forEach(segment => {
+        const [a, b] = segment.ends;
         const dx = b[0] - a[0], dy = b[1] - a[1];
         const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy);
         const d = distance([a[0] + t * dx, a[1] + t * dy]);
         if (t >= 0 && t <= 1 && d < closest) {
           closest = d;
-          drag = { edge };
+          drag = segment;
         }
       });
     }
@@ -309,7 +451,7 @@ const uploadCalibration = (() => {
       drag.last = p;
       drag.pointerId = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      drawLoupe(drag.index !== undefined ? handles()[drag.index] : p);
+      drawLoupe(drag.handle ? drag.handle.at : p);
     }
   });
 
@@ -318,30 +460,40 @@ const uploadCalibration = (() => {
     if (!drag) {
       if (event.pointerType !== 'mouse') return;
       const handle = nearestHandle(point(event));
-      if (handle) drawLoupe(handle); else hideLoupe();
+      if (handle) drawLoupe(handle.at); else hideLoupe();
       return;
     }
     if (drag.pointerId !== event.pointerId) return;
     const p = point(event);
-    if (mode.value === 'net') {
+    const handle = drag.handle;
+    if (editing() === 'net') {
       const net = edit.net_tape;
-      const x = drag.index === 0
+      const x = handle.index === 0
         ? Math.max(0, Math.min(net[1][0] - 1, p[0]))
         : Math.max(net[0][0] + 1, Math.min(canvas.width - 1, p[0]));
-      net[drag.index] = [x, Math.max(1, Math.min(canvas.height - 1, p[1]))];
-    } else if (mode.value === 'corners') {
-      edit.court_corners[drag.index] = p;
+      net[handle.index] = [x, Math.max(1, Math.min(canvas.height - 1, p[1]))];
+    } else if (editing() === 'corners') {
+      edit.court_corners[handle.index] = p;
+      confirmed = true;
+    } else if (handle?.depth || drag.depth) {
+      const { depth, ends } = handle || drag;
+      if (reference?.depth !== depth) reference = { depth, ends };
+      const shift = p.map((v, i) => v - drag.last[i]);
+      reference.ends = reference.ends.map((q, end) =>
+        !handle ? q.map((v, i) => v + shift[i]) : end === handle.end ? p : q);
+      confirmed = true;
+      buildMissingSide();
     } else {
       if (drag.edge !== undefined) {
         anchors[drag.edge] = anchors[drag.edge].map(([x, y]) =>
           [x + p[0] - drag.last[0], y + p[1] - drag.last[1]]);
       } else {
-        anchors[Math.floor(drag.index / 2)][drag.index % 2] = p;
+        anchors[handle.edge][handle.end] = p;
       }
-      edit.court_corners = cornersFromEdgeAnchors(anchors, edit.court_corners);
+      buildMissingSide();
     }
     drag.last = p;
-    loupeAt = drag.index !== undefined ? handles()[drag.index] : p;
+    loupeAt = (handle && handles().find(other => sameHandle(other, handle))?.at) || p;
     draw();
   });
 
@@ -389,7 +541,63 @@ const uploadCalibration = (() => {
   timeline.addEventListener('change', () => seek(Number(timeline.value)));
   el('previewBack').addEventListener('click', () => seek(Number(time.value) - 5));
   el('previewForward').addEventListener('click', () => seek(Number(time.value) + 5));
-  setup.addEventListener('change', () => load({ setupId: setup.value }));
+  setup.addEventListener('change', () => {
+    // Corrected-image geometry needs the same correction it was drawn with.
+    const lens = setups.find(item => item.id === setup.value)?.lens_correction;
+    if (lens && lensEnabled) {
+      lensEnabled.checked = true;
+      lensPreset.value = lens.preset || 'manual';
+      lensBalance.value = lens.balance;
+      if (lens.hypersmooth) lensHyperSmooth.value = lens.hypersmooth;
+      if (lens.horizontal_fov_deg) lensFov.value = lens.horizontal_fov_deg;
+      updateLensLabels();
+    }
+    load({ setupId: setup.value });
+  });
+
+  async function storePreset() {
+    const name = presetName.value.trim();
+    if (!edit || pending || savePreset.disabled) return;
+    if (!name) {
+      presetStatus.textContent = 'Enter a preset name first.';
+      return;
+    }
+    const existing = setups.find(item => item.name.toLowerCase() === name.toLowerCase());
+    if (existing && !window.confirm(`Replace preset “${existing.name}”?`)) return;
+    const number = requestNumber;
+    const [left, right] = edit.net_tape;
+    savePreset.disabled = true;
+    presetStatus.textContent = 'Saving…';
+    try {
+      const response = await fetch('/api/court_setups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name, court_corners: edit.court_corners,
+          frame_width: edit.frame_width, frame_height: edit.frame_height,
+          net_line_points: edit.net_tape,
+          net_y: (left[1] + right[1]) / 2, net_x_left: left[0], net_x_right: right[0],
+          lens_correction: edit.lens_correction, lens_profile_sha256: edit.lens_profile_sha256,
+        }),
+      });
+      const saved = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(saved.error || `Saving failed (HTTP ${response.status}).`);
+      // The video may have changed meanwhile; its editor lists presets itself.
+      if (number !== requestNumber) return;
+      // Only the list changes: reloading would discard the current edits.
+      showSetups([saved, ...setups.filter(item => item.id !== saved.id)], saved.id);
+      presetStatus.textContent = `Saved “${saved.name}”. Choose it under Preset for other videos from this camera position.`;
+    } catch (error) {
+      if (number === requestNumber) presetStatus.textContent = error.message;
+    } finally {
+      savePreset.disabled = false;
+    }
+  }
+  savePreset.addEventListener('click', storePreset);
+  presetName.addEventListener('keydown', event => { if (event.key === 'Enter') storePreset(); });
+  stepButtons.forEach((button, i) => button.addEventListener('click', () => setStep(i + 1)));
+  back.addEventListener('click', () => setStep(Math.max(1, step - 1)));
+  next.addEventListener('click', () => setStep(Math.min(3, step + 1)));
   el('resetCalibration').addEventListener('click', reset);
   el('cancelCalibration').addEventListener('click', () => {
     if (lensEnabled) { lensEnabled.checked = false; updateLensLabels(); }
@@ -398,7 +606,12 @@ const uploadCalibration = (() => {
   mode.addEventListener('change', () => {
     drag = null;
     hideLoupe();
-    if (mode.value === 'lines') anchors = courtEdgeAnchors(edit.court_corners, canvas.width, canvas.height);
+    if (mode.value === 'lines') startLines(); else unsolved = false;
+    draw();
+  });
+  autoSide.addEventListener('change', () => {
+    drag = null;
+    startLines();
     draw();
   });
   netProfile.addEventListener('change', draw);
@@ -413,7 +626,7 @@ const uploadCalibration = (() => {
         throw new Error('Preview the lens correction and align the court before analyzing.');
       }
       if (!edit || selectedPath !== path) return {};
-      if (!courtCornersAreConvex(edit.court_corners)) throw new Error('Fix the court outline before analyzing.');
+      if (unsolved || !courtCornersAreConvex(edit.court_corners)) throw new Error('Fix the court outline before analyzing.');
       return { calibration: structuredClone(edit), ...(lens ? { lens_correction: lens } : {}) };
     },
   };

@@ -25,7 +25,23 @@ lines/corners and net tape before processing; a magnifier shows a native-res
 crop (`/api/analysis_calibration/frame`) around the active handle. Confirmed geometry is stored as a job-local
 `court_calibration.json`; net detection is disabled for that job and its floor
 divider follows the edited court centre line. Shared calibrations and saved
-camera setups are not modified.
+camera setups are not modified unless the user saves a preset.
+
+The editor is a three-step workflow: court lines, net tape, check & save preset.
+Three sides build the fourth (`solveCourtFromThreeSides` in `court_geometry.js`).
+Three lines give 6 of the 8 homography constraints; square pixels and a centred
+optical axis leave only the focal length. It is fitted to the shared default,
+taken from a GoPro lens profile, or assumed (0.6 of the frame width; 0.35 after a
+manual wide correction), so the side is labelled an estimate. Placing a 3 m line or
+the built side by two handles gives an exact four-line solution without a camera
+model (`solveCourtFromReference`); a focal length alone cannot absorb a crop-shifted
+optical centre. Do not derive it from net height: on saved
+calibrations that missed the far corners by 100+ px or had no solution. Opening a
+calibration never moves its corners. A chosen preset counts as confirmed and keeps its
+far line through later edits; the shared default does not.
+Presets use `/api/court_setups` (`configs/court_setups.json`) and store both tape
+ends, lens settings and profile checksum. Preview rejects a preset whose lens
+settings differ in either direction (`setup_rejected`).
 Preview must show the same upper tape, lower mesh edge and player divider as
 the final result. Explicit tape endpoints retain their native X coordinates;
 manual net geometry bypasses automatic detection, including floor refresh.
