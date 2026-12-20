@@ -51,13 +51,23 @@ def resample_identity(identity, stride, frames):
         if isinstance(value, list):
             return [retime(v) for v in value]
         if isinstance(value, dict):
-            return {k: (math.ceil(v/stride) if k in {"start_frame", "end_frame", "frame", "first_frame", "last_frame"}
-                        and isinstance(v, (int, float)) else retime(v)) for k,v in value.items()}
+            return {k: (math.ceil(v/stride) if k in {"start_frame", "end_frame", "frame", "first_frame", "last_frame",
+                                                     "exit_frame", "entry_frame", "previous_rally_end", "next_rally_start"}
+                        and isinstance(v, (int, float)) else
+                        [math.ceil(f/stride) for f in v] if k == "window" else
+                        {pid: [[math.ceil(f/stride) for f in run] for run in runs] for pid, runs in v.items()}
+                        if k in {"on_court", "lineup", "stints"} and isinstance(v, dict) else retime(v)) for k,v in value.items()}
         return value
 
     if "substitutions" in report:
         report["substitutions"] = retime(report["substitutions"])
         report["substitutions"]["reused_from_source"] = True
+        for person in report["substitutions"].get("players") or []:
+            # The original reference box can fall on a dropped frame.
+            keys = report["gallery_keys"][person["player_id"]]
+            person["reference_key"] = keys[len(keys)//2]
+    if "rally_lineup" in report:
+        report["rally_lineup"] = retime(report["rally_lineup"])
     poses = [p for row in frames for p in row.get("poses") or []]
     assigned = sum(bool(p.get("player_id")) for p in poses)
     report.update(observations=len(poses), assigned=assigned, coverage=assigned/max(1, len(poses)),

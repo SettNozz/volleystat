@@ -15,14 +15,15 @@ A separate derived
 [per-player contact report](player_contacts.md) proposes attribution after
 identity; its ambiguous cases remain unknown and can be reviewed in the viewer.
 
-Default: six players on side **b** (near team). The roster is found from
-tracklets of the whole video (`osnet_tracklet_roster_v5`, see
-[Whole-video roster](#whole-video-roster-v5-current-default)), not from one
-frame. P1–P6 are named left to right on the first frame that cleanly shows all
-six. The automatic roster is unverified. IDs belong to a roster within one
+Default: six players on side **b** (near team). The roster is found from the
+lineup of every rally (`rally_lineup_v1`, see
+[Rally lineups](#rally-lineups-rally_lineup_v1-current-default)). Recordings
+without usable rallies keep the roster found from tracklets of the whole video
+(`osnet_tracklet_roster_v5`). P1–P6 are named left to right on the first frame
+that cleanly shows all six. The automatic roster is unverified. IDs belong to a roster within one
 source video, not names or cross-match IDs. The older tracker started from one
 complete frame remains as `--player-identity-method seed-frame`; it also runs
-when a clip is too short for a roster and for jersey-number constraints.
+when a clip is too short for a roster.
 
 ## Install once
 
@@ -73,7 +74,105 @@ Missing default assets record `model_unavailable` and P? with an installation
 warning. Explicit broken assets/seed fail the run. No complete six-player frame
 records `no_complete_roster` and unknown IDs; no roster is fabricated.
 
-## Whole-video roster (v5, current default)
+## Rally lineups (rally_lineup_v1, current default)
+
+`src/tracking/player_rally_roster.py`. The people on court do not change during
+a rally, so the roster is read from the rallies. The pass runs in
+`GameAnalyzer` after the final rallies exist and before contact authors. The
+whole-video roster below still runs first, because the FSM needs IDs; its IDs
+are then replaced.
+
+1. Rallies of at least 2 s count. In each, all clean tracklets of the near side
+   are clustered into people. A track with most of its feet across the net in
+   that rally is an opponent. Up to six people visible in at least a quarter of
+   the rally form its lineup.
+2. Rally people are linked over the video (average linkage, cosine distance
+   ≤ 0.3). People of one rally stay apart, unless they look alike and share at
+   most 2% of their clean frames: then one person was split in two.
+3. A side switch is a break with at least five known people on each side of it
+   (four rallies each way) and at most two of them the same. The roster follows
+   the court side nearer the camera, so the team that comes there gets new IDs
+   and nothing is reported as a substitution.
+4. A person needs two rallies to join the roster. An empty place goes to a
+   person whose neighbouring rallies have them, never above six. Five-a-side
+   stays five.
+5. A substitution is the difference between two consecutive lineups, so it
+   cannot happen during a rally and only a player of the lineup can leave it.
+   Everyone may hold their ID only from the end of the last rally without them
+   to the start of the next one.
+6. Every box is assigned as in the whole-video roster, against the rally views
+   plus galleries of opponents: people across the net during rallies, far-side
+   tracklets and extra people seen with a full lineup.
+
+P1–P6 are the first lineup from left to right. Everybody who comes later gets
+the next number. `player_identity` records `rally_lineup` (lineup and observed
+people of each rally), `initial_pass` (the replaced roster) and `substitutions`
+with `events`, `unpaired_changes`, `side_switches`, `on_court` (both players
+while they cross) and `lineup` (never more than six, used by the viewer).
+
+Without a detected net line the saved side compares ankles with the calibrated
+centre line and puts front-row players across the net. There the foot of the box
+decides, and named players are moved to the near side (`corrected_sides`, the
+measured side stays in `team_geometry`). With a net line no side changes.
+
+The whole-video roster stays, with `rally_lineup.status: not_used` and a
+`reason`, when there are fewer than three usable rallies, the median rally shows
+fewer than five people, calibration is missing, a confirmed roster was given,
+match segments already map the side switch, or `--no-player-substitutions` is
+set. `--player-identity-method roster-discovery` selects it explicitly.
+
+Jersey numbers are optional, because reading them takes minutes per video and
+the reader is weak on small shirts:
+
+```powershell
+python scripts/evaluation/read_jersey_numbers.py --help
+python scripts/apply_player_identity.py apply --annotations results/old/game_annotations.json --output results/game_ids_v2 --jersey-reads reads.json --require-model-cache
+```
+
+A number settles a box that appearance leaves ambiguous and removes an ID that
+contradicts it. It never gives an ID alone. Two players may wear the same number;
+8/18 and 1/7 are treated as reading errors, not contradictions.
+
+### Measured (2026-12-20)
+
+Cache-only replays; IDs are named as described in each test.
+
+- **Contact authors, nine labelled videos, 536 named contacts.** The same
+  rankers, each trained without the tested video, on the saved whole-video
+  rosters of 2026-11-14 and on rally lineups: **413 → 465** correct people. Six
+  of the nine videos were never used while this method was developed:
+  **310 → 332 of 369**. The team-side model had seen all videos in both arms.
+  The tenth benchmark video lacks cached embeddings and was left out.
+- **Roster size** on those videos against the people confirmed by a human:
+  6/6 (four videos), 7/7 (two), 5/5, 11/12 and 12/13. Both real side switches
+  were found.
+- **`iKhVYAof2as_4k` movement review:** 97.6% correct, 0.2% wrong, 2.2% unknown,
+  the same as the whole-video roster; with jersey numbers 98.1 / 0.2 / 1.7.
+- **Substitutions:** 4 of 4 known ones on `7YnJlvChSzw_4k` and 2 of 2 on
+  `GX020431`, no others. The thresholds were set on these videos.
+
+| Contacts with the right person | Whole-video roster | Rally lineups | Named |
+|---|---|---|---|
+| `j0gRhgFCgIs_4_4k` | 54 | 53 | 59 |
+| `j3BO9GgUFBI_3_4k` | 51 | 51 | 53 |
+| `Khe4P8QcJkg_5_4k` | 67 | 67 | 76 |
+| `TcUru_ou4CQ_4k` | 31 | 50 | 55 |
+| `qDzHtxhNkBA_4k` | 28 | 32 | 36 |
+| `xZbD8fx3D4k_1_4k` | 79 | 79 | 90 |
+| `LdOghv6rt_4_4k` (development) | 45 | 60 | 69 |
+| `QhqMwaCf8iw_4k` (development) | 41 | 46 | 53 |
+| `X6JdbC8SM_U_4k` (development) | 17 | 27 | 45 |
+
+Limits:
+
+- An opponent in the same kit can still get a roster ID for short episodes.
+- Two similar players in the same shirts can merge, which hides a substitution.
+- In the break of a side switch both teams may hold IDs, and they can be wrong.
+- Contact authors still treat "not on court" as a review flag, so a contact can
+  go to a person of the other lineup (21 of 125 on the two side-switch videos).
+- The substitutions found on `LdOghv6rt_4_4k` are not confirmed by a human.
+
+## Whole-video roster (v5, first pass and fallback)
 
 `src/tracking/player_roster_discovery.py`, method `osnet_tracklet_roster_v5`.
 A roster from one frame fails in two ways. A bystander standing on court in
@@ -109,7 +208,7 @@ presence, the people left out (`other_person` or `unresolved`) and the
 selection rule. `seed` holds one reference box per player.
 
 A leftover group gets an ID only through a detected substitution (see
-[Substitutions](#substitutions-presence_handoff_v1-default-on)) or a confirmed
+[Substitutions](#substitutions-of-the-whole-video-roster-presence_handoff_v1)) or a confirmed
 anchor (`add-player`). When fewer than six constant players are found,
 the seed-frame tracker runs and the report says
 `roster_discovery.status: fallback_to_seed_frame`.
@@ -175,7 +274,9 @@ Limits:
 - A substitute who never pairs with a lineup change stays among the people
   left out.
 
-## Substitutions (presence_handoff_v1, default on)
+## Substitutions of the whole-video roster (presence_handoff_v1)
+
+Used only when rally lineups are not (see above).
 
 `src/tracking/player_substitutions.py`. A substitution changes who is on
 court: one player walks off, another walks on, and the two usually cross at
@@ -195,7 +296,12 @@ results (`--no-substitutions` skips it).
    form one substitution, paired one-to-one by time. A pair whose whole
    crossing window lies inside one rally (service attempts, ±1 s) is rejected
    as `during_rally`. Each person must alternate between leaving and entering.
-4. A substitute who takes part in a substitution gets the next ID (P7, P8, ...
+4. The lineup must stay possible (`plausible_lineup`). Everyone in a
+   substitution must have a box in at least half of the frames they are claimed
+   to be on court (`rarely_on_court`). Only a person already in the lineup can
+   leave it, so the lineup never exceeds six (`lineup_full`). Rejected pairs
+   stay in `rejected` with the person and their measured presence.
+5. A substitute who takes part in a substitution gets the next ID (P7, P8, ...
    in order of first entry). Everyone involved is limited to the frames
    between their own substitutions (±3 s for the crossing), so a player on the
    bench cannot lend their ID to whoever replaced them. Others are assigned
@@ -277,7 +383,8 @@ original video. Existing analysis files are never upgraded in place.
 User requested adoption after the [OSNet experiment](player_reid_experiment.md).
 This remains a single-side method. Substitutes come from detected lineup
 changes between rallies or from explicit new-person anchors.
-Set-side changes and cross-video identities are not solved. Per-player contact
+After a side switch the roster follows the court side, not the team;
+cross-video identities are not solved. Per-player contact
 counts now expose conservative, unverified body-proximity proposals plus
 source-bound human corrections; they are not verified personal statistics.
 

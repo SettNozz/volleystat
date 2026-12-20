@@ -142,12 +142,13 @@ def main():
                         help="Court side for roster identities (default b, near team)")
     parser.add_argument("--player-identity-seed", metavar="JSON",
                         help="Per-video verified seed or roster with confirmed new-player anchors; default initial P1-P6")
-    parser.add_argument("--player-identity-method", choices=("roster-discovery", "seed-frame"),
-                        default="roster-discovery",
-                        help="roster-discovery (default): find the constant players from tracklets of the whole "
+    parser.add_argument("--player-identity-method", choices=("rally-lineup", "roster-discovery", "seed-frame"),
+                        default="rally-lineup",
+                        help="rally-lineup (default): six players of every rally, substitutions and side switches "
+                             "between rallies; roster-discovery: constant players from tracklets of the whole "
                              "video; seed-frame: the older tracker started from one complete frame")
     parser.add_argument("--no-player-substitutions", action="store_true",
-                        help="Keep the six-player roster; do not detect substitutions between rallies "
+                        help="Keep the six-player whole-video roster; no rally lineups or substitutions between rallies "
                              "or give substitutes new IDs (P7, P8, ...)")
     parser.add_argument("--player-reid-assets", metavar="DIR",
                         help="Override pinned OSNet bundle (osnet.py + osnet_msmt17.pth)")

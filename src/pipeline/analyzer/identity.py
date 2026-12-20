@@ -164,17 +164,34 @@ class IdentityMixin:
             seed = Path(self.player_identity_seed) if self.player_identity_seed else None
             if seed is not None and not seed.is_absolute():
                 seed = _ROOT / seed
+            method = getattr(self, "player_identity_method", "rally-lineup")
+            reads = getattr(self, "player_jersey_reads", None)
+            rally_lineup = method == 'rally-lineup'
+            skipped = self._rally_lineup_skipped(seed) if rally_lineup else None
+            if rally_lineup:
+                method = 'roster-discovery'
+                if skipped is None:
+                    reads = None  # The rally pass uses them; here they would select the older tracker.
             stats.player_identity = run_identity_pass(
                 stats.frame_annotations, images, fps, encoder, side=side,
                 roster_size=self.max_players_per_team or 6, seed_path=seed,
                 video_path=video_path, progress=progress,
                 feature_cache=feature_cache,
-                jersey_reads=getattr(self, "player_jersey_reads", None),
-                method=getattr(self, "player_identity_method", "roster-discovery"),
+                jersey_reads=reads, method=method,
                 preserve_membership=True, identity_map=getattr(self, 'team_identity_map', None),
                 segments=getattr(self, 'match_segments', ()),
                 context=self._identity_context,
             )
+            if rally_lineup:
+                self._identity_context['rally_lineup_skipped'] = skipped
+                if skipped is None:
+                    # The player cap renumbers poses before the rally pass runs; the
+                    # pose objects stay the same.
+                    features = self._identity_context.get('pose_features') or {}
+                    self._identity_context['vectors'] = {
+                        id(pose): (pose, features[key]) for ann in stats.frame_annotations
+                        for index, pose in enumerate(ann.get('poses') or [])
+                        if (key := f'{ann["f"]}:{index}') in features}
             stats.player_identity["model_resolution"] = resolved.as_dict()
             self.model_provenance["player_reid"].update(encoder.provenance)
             log.info(f"Player identity: {stats.player_identity['status']}, "
@@ -184,8 +201,73 @@ class IdentityMixin:
         stats.player_identity["processing_time_sec"] = round(elapsed, 3)
         stats.processing_time_sec += elapsed
 
+    def _rally_lineup_skipped(self, seed) -> Optional[str]:
+        """Why this run must keep the whole-video roster, or None."""
+        if not getattr(self, 'enable_player_substitutions', True):
+            return 'substitutions are disabled'
+        if seed is not None:
+            return 'a confirmed roster was given'
+        from src.tracking.player_team_membership import roster_side_at_frame
+        side, identity_map = self.player_identity_side, getattr(self, 'team_identity_map', None)
+        segments = getattr(self, 'match_segments', None) or ()
+        if any(roster_side_at_frame(s.get('start_frame', 0), side, identity_map, segments) != side for s in segments):
+            return 'match segments already map the team to both court sides'
+        return None
+
+    def _court_divider(self):
+        """``(line, detected)``: the net floor line, else the calibrated centre line, else None."""
+        c = getattr(self, 'calibration', None)
+        if c is None:
+            return None
+        if c.net_floor_left and c.net_floor_right:
+            return (c.net_floor_left, c.net_floor_right), True
+        if c.homography is None:
+            return None
+        from src.detection.player_pose import CourtProjector
+        projector = CourtProjector(c.homography)
+        return (projector.world_to_image((-projector.half_width, 0.)),
+                projector.world_to_image((projector.half_width, 0.))), False
+
+    def _apply_rally_roster(self, stats: "GameStats", context, fps: float) -> bool:
+        """Default roster: lineups of the final rallies. False keeps the earlier roster."""
+        from src.tracking.player_rally_roster import METHOD, apply_rally_roster
+        from src.tracking.player_roster_discovery import RosterNotFound
+        if 'rally_lineup_skipped' not in context:
+            return False
+        report = stats.player_identity
+        reads = getattr(self, 'player_jersey_reads', None)
+        reason = context['rally_lineup_skipped']
+        if reason is None:
+            divider = self._court_divider()
+            if divider is None:
+                reason = 'no court divider'
+            elif not context.get('vectors'):
+                reason = 'no appearance embeddings'
+            else:
+                try:
+                    apply_rally_roster(stats.frame_annotations, report, context['vectors'],
+                                       stats.service_attempts or stats.rallies, fps, divider[0],
+                                       trust_sides=divider[1], side=self.player_identity_side,
+                                       reads=(reads or {}).get('reads'))
+                except RosterNotFound as exc:
+                    reason = str(exc)
+                else:
+                    if reads and 'jersey_numbers' in report:
+                        report['jersey_numbers'].update(
+                            reader=reads.get('reader'), reads_annotations_sha256=reads.get('annotations_sha256'))
+                    return True
+            if reads:
+                report['jersey_numbers'] = {'enabled': False, 'reason': 'the rally roster did not run'}
+        report['rally_lineup'] = {'status': 'not_used', 'method': METHOD, 'reason': reason}
+        log.info(f"Rally lineups not used: {reason}; keeping the whole-video roster")
+        return False
+
     def _apply_player_substitutions(self, stats: "GameStats", fps: float) -> None:
-        """Extend the roster with detected substitutes; needs the final rallies.
+        """Roster and substitutions from the final rallies.
+
+        By default the lineups of the rallies replace the whole-video roster
+        (``rally_lineup_v1``). When that is impossible, the whole-video roster
+        stays and is only extended with substitutes (``presence_handoff_v1``).
 
         Runs after the offline passes (substitutions happen only between rallies)
         and before contact authors, which must see the substitutes' IDs.
@@ -193,6 +275,13 @@ class IdentityMixin:
         context = getattr(self, '_identity_context', None) or {}
         self._identity_context = None
         report = stats.player_identity or {}
+        started = time.time()
+        if self._apply_rally_roster(stats, context, fps):
+            block = report['substitutions']
+            block['processing_time_sec'] = round(time.time() - started, 3)
+            log.info(f"Rally roster: {report['roster_size']} people, {len(block['events'])} substitutions, "
+                     f"{len(block['side_switches'])} side switches")
+            return
         if not getattr(self, 'enable_player_substitutions', True):
             if report.get('status') == 'completed':
                 report['substitutions'] = {'status': 'disabled'}
@@ -203,7 +292,6 @@ class IdentityMixin:
                                            'reason': 'needs the whole-video roster method'}
             return
         from src.tracking.player_substitutions import apply_substitutions
-        started = time.time()
         rallies = stats.service_attempts or stats.rallies
         apply_substitutions(stats.frame_annotations, report, context, rallies, fps)
         block = report['substitutions']

@@ -19,6 +19,8 @@ from src.tracking.player_roster_discovery import (
 METHOD='osnet_tracklet_roster_v5'
 SEED_FRAME_METHOD='osnet_frozen_gallery_kalman_roster_v4'
 IDENTITY_METHODS=('roster-discovery','seed-frame')
+# GameAnalyzer's default 'rally-lineup' runs the first of these, because the FSM needs IDs, and
+# replaces it once the final rallies exist; see src/tracking/player_rally_roster.py.
 DISCOVERY_PARAMETERS=RosterDiscoveryParameters()
 PRODUCTION_PARAMETERS=ReIDParameters(motion_model='kalman',tracklet_consistency=True,
                                     local_appearance_regret_max=.04)
@@ -301,6 +303,8 @@ def run_identity_pass(annotations,images,fps,encoder,side='b',roster_size=6,seed
     if discover:
         seed=preseed or (load_seed(seed_path,frames,video_path,side,roster_size) if seed_path is not None else None)
         features=collect_embeddings(feature_frames,images,encoder,feature_cache,progress=progress)
+        if context is not None:
+            context['pose_features']=features
         try:
             report=apply_discovered_identities(annotations,frames,features,fps,side,roster_size,seed,
                                                context=context)
@@ -325,6 +329,8 @@ def run_identity_pass(annotations,images,fps,encoder,side='b',roster_size=6,seed
         return report
     if features is None:
         features=collect_embeddings(feature_frames,images,encoder,feature_cache,progress=progress)
+        if context is not None:
+            context['pose_features']=features
     if jersey_reads is not None:
         report=apply_jersey_identities(annotations,frames,seed,features,fps,jersey_reads,side)
     else:

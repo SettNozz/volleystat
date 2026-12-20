@@ -93,7 +93,8 @@ python analyze_video.py --help
 | `--ball-smooth light` | Change contact-preserving trajectory smoothing; default is `moderate` (7 frames). |
 | `--ball-reconstruction conservative` | Enable derived gap reconstruction; default is `off`. Other modes: `contact-aware`, `flight-aware`, `compare`. |
 | `--no-player-identity` | Keep raw tracking without offline roster identity. |
-| `--no-player-substitutions` | Keep the six-player roster; do not detect substitutions or add substitute IDs (P7, P8, ...). |
+| `--no-player-substitutions` | Keep the six-player whole-video roster; no rally lineups, substitutions or side switches, and no IDs after P6. |
+| `--player-identity-method roster-discovery` | Use the earlier whole-video roster instead of rally lineups (`rally-lineup`, default); `seed-frame` is the oldest tracker. |
 | `--player-identity-side a` | Move roster identity from default near side `b` to far side `a`; contact-author model scope remains separate. |
 | `--no-contact-author` | Use legacy geometric contact-author proposals instead of the promoted model. |
 | `--require-model-cache` | Fail on missing compatible model outputs instead of running inference. |

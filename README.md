@@ -30,7 +30,7 @@ Analysis runs locally and prioritizes accuracy over real-time speed. The pipelin
 | **Ball and player vision** — `src/detection/`, `src/tracking/` | YOLO ball detection; YOLO11m-pose + ByteTrack; trajectory selection, smoothing and optional reconstruction. |
 | **Court and net geometry** | Perspective calibration and net references for court filtering, side assignment and overlays; manual editing and automatic detection paths. |
 | **Events and game logic** — `action_recognition/rally_spotting/`, `src/tracking/` | Rally/contact FSM, optional dense contact spotter, contact-side proposals and player-contact attribution. A separate sequence model supplies a four-class event overlay. |
-| **Player identity** | Frozen OSNet appearance features group tracklets into a roster. Default scope is six players on the near side; ambiguous identities stay unknown. |
+| **Player identity** | Frozen OSNet appearance features find the six near-side players of every rally. Lineup differences between rallies give substitutions; when teams switch sides, the team nearer the camera gets new IDs. Ambiguous identities stay unknown. |
 | **CourtSense viewer** — `viewer.py`, `viewer/`, `src/viewer_app/` | Local Flask app for uploads, calibration, video overlays, charts, match tables, player statistics and saved-result browsing. |
 | **Annotation and research tools** — `action_recognition/annotator/`, `scripts/` | Human review, dataset export, model training and evaluation, kept separate from ordinary analysis. |
 | **Cache and model registry** — `src/models/`, `configs/model_registry.json` | Reuse compatible inference outputs and record model versions/checksums in each result. |
@@ -151,7 +151,7 @@ Default output is JSON plus interactive overlays on the original video. Keep the
 |---|---|
 | [Usage and setup](docs/usage.md) | Model assets, viewer controls, CLI options, calibration and saved results. |
 | [Cache and replay](docs/model_output_cache.md) | Repeat processing without compatible YOLO/OSNet inference. |
-| [Player identity](docs/player_identity_workflow.md) | Automatic rosters, detected substitutions (P7, P8, ...), confirmed substitutes and optional jersey constraints. |
+| [Player identity](docs/player_identity_workflow.md) | Rosters from rally lineups, substitutions (P7, P8, ...), side switches, confirmed substitutes and optional jersey numbers. |
 | [Player contacts](docs/player_contacts.md) · [Contact-author model](docs/contact_author_production.md) | Attribution, corrections and deployment scope. |
 | [Contact spotting](docs/production_contact_spotter.md) · [Contact review](docs/contact_review_workflow.md) | Typed contacts, rally segmentation and human verification. |
 | [Match analytics](docs/match_analytics_v2.md) | Point confirmation, reception outcomes, sets and team mappings. |
